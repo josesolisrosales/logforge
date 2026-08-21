@@ -229,7 +229,9 @@ class TestLogConfig:
             "performance": {"batch_size": 5000},
         }
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.json', delete=False, encoding='utf-8'
+        ) as f:
             json.dump(config_data, f)
             temp_path = f.name
 
@@ -250,13 +252,15 @@ class TestLogConfig:
         """Test saving configuration to file."""
         config = LogConfig(total_logs=3000)
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.json', delete=False, encoding='utf-8'
+        ) as f:
             temp_path = f.name
 
         try:
             config.to_file(temp_path)
 
-            with open(temp_path, 'r') as f:
+            with open(temp_path, 'r', encoding='utf-8') as f:
                 saved_data = json.load(f)
 
             assert saved_data['total_logs'] == 3000

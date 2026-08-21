@@ -205,7 +205,7 @@ def test_s6_record_count_matches_stats_json(tmp_path, run_cli):
         "--stats-json",
         str(stats),
     )
-    payload = json.loads(stats.read_text())
+    payload = json.loads(stats.read_text(encoding="utf-8"))
     records = _records(labels)
     assert len(records) == payload["anomalies_injected"]
     assert 0 < len(records) < COUNT

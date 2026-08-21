@@ -151,7 +151,9 @@ class TestLogGenerator:
         """Test sequential generation to file."""
         config = LogConfig(total_logs=100)
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.log', delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.log', delete=False, encoding='utf-8'
+        ) as f:
             config.output.file_path = Path(f.name)
             temp_path = f.name
 
@@ -160,7 +162,7 @@ class TestLogGenerator:
             generator.generate_sequential()
 
             # Check that file was created and has content
-            with open(temp_path, 'r') as f:
+            with open(temp_path, 'r', encoding='utf-8') as f:
                 lines = f.readlines()
 
             assert len(lines) == 100
@@ -218,7 +220,7 @@ class TestLogGenerator:
             # Check that we can read the compressed file
             import gzip
 
-            with gzip.open(temp_path, 'rt') as f:
+            with gzip.open(temp_path, 'rt', encoding='utf-8') as f:
                 lines = f.readlines()
 
             assert len(lines) == 10
@@ -231,7 +233,9 @@ class TestLogGenerator:
         config = LogConfig(total_logs=5)
         config.output.format = LogFormat.JSON
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.json', delete=False, encoding='utf-8'
+        ) as f:
             config.output.file_path = Path(f.name)
             temp_path = f.name
 
@@ -240,7 +244,7 @@ class TestLogGenerator:
             generator.generate_sequential()
 
             # Check that each line is valid JSON
-            with open(temp_path, 'r') as f:
+            with open(temp_path, 'r', encoding='utf-8') as f:
                 lines = f.readlines()
 
             assert len(lines) == 5
@@ -258,7 +262,9 @@ class TestLogGenerator:
         config = LogConfig(total_logs=5)
         config.output.format = LogFormat.APACHE_COMMON
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.log', delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.log', delete=False, encoding='utf-8'
+        ) as f:
             config.output.file_path = Path(f.name)
             temp_path = f.name
 
@@ -267,7 +273,7 @@ class TestLogGenerator:
             generator.generate_sequential()
 
             # Check that log format looks like Apache
-            with open(temp_path, 'r') as f:
+            with open(temp_path, 'r', encoding='utf-8') as f:
                 lines = f.readlines()
 
             assert len(lines) == 5
@@ -396,7 +402,9 @@ class TestLogGenerator:
         config = LogConfig(total_logs=5)
         config.output.format = LogFormat.CSV
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.csv', delete=False, encoding='utf-8'
+        ) as f:
             config.output.file_path = Path(f.name)
             temp_path = f.name
 
@@ -405,7 +413,7 @@ class TestLogGenerator:
             generator.generate_sequential()
 
             # Check that CSV file has headers
-            with open(temp_path, 'r') as f:
+            with open(temp_path, 'r', encoding='utf-8') as f:
                 lines = f.readlines()
 
             assert len(lines) == 6  # 5 data lines + 1 header

@@ -51,6 +51,7 @@ def test_readme_quickstart_in_a_subprocess():
         [sys.executable, "-c", README_QUICKSTART],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip().splitlines()[-1] == "AFTER"
@@ -64,10 +65,10 @@ def test_owned_file_handle_is_flushed_and_closed(tmp_path):
 
     config = LogConfig(total_logs=5, output={"file_path": target})
     LogGenerator(config).generate()
-    assert len(target.read_text().splitlines()) == 5
+    assert len(target.read_text(encoding="utf-8").splitlines()) == 5
 
     appending = LogConfig(
         total_logs=5, output={"file_path": target, "if_exists": "append"}
     )
     LogGenerator(appending).generate()
-    assert len(target.read_text().splitlines()) == 10
+    assert len(target.read_text(encoding="utf-8").splitlines()) == 10

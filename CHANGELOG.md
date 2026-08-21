@@ -141,6 +141,12 @@ Each removal fails loudly on load and names its replacement.
   `--workers` and `--batch-size`.
 - Compression is applied at the path you gave rather than being silently skipped
   for stdout.
+- **`logs_per_second` no longer reports `0` for a fast run on Windows.**
+  Durations were measured with `time.time()`, whose granularity there is about
+  15.6 ms, so a run that finished inside one tick measured exactly zero seconds
+  and divided down to a zero rate. All elapsed-time measurement now uses
+  `time.perf_counter()`, which is monotonic and sub-microsecond on every
+  platform — and immune to an NTP step mid-run.
 
 ### Documented, not fixed
 

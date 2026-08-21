@@ -28,6 +28,7 @@ def _run(*argv, env=None):
         [str(a) for a in argv],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=EXAMPLES.parent,
         env={**os.environ, **(env or {})},
     )

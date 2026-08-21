@@ -1,4 +1,18 @@
-"""Performance monitoring utilities."""
+"""Performance monitoring utilities.
+
+Every elapsed-time measurement here uses :func:`time.perf_counter`, never
+:func:`time.time`. ``time.time()`` is a wall clock: on Windows its granularity
+is ~15.6 ms, so a sub-tick run measured ``end - start == 0.0`` exactly and the
+``duration > 0`` guard below reported **0 logs/second** for a run that had just
+produced a thousand of them - the same symptom A10 was supposed to have killed,
+resurfacing on a platform with a coarser clock. It is also adjustable, so an NTP
+step mid-run could yield a negative duration and the same silent zero.
+``perf_counter`` is monotonic and sub-microsecond everywhere.
+
+Because ``perf_counter``'s origin is undefined (on Windows it can start near
+zero at boot), the "did we start?" checks test ``is None`` rather than
+truthiness.
+"""
 
 import sys
 import threading
@@ -28,7 +42,7 @@ class PerformanceMonitor:
 
     def start_generation(self) -> None:
         """Start performance monitoring."""
-        self.start_time = time.time()
+        self.start_time = time.perf_counter()
         self.monitoring_active = True
         self.monitoring_thread = threading.Thread(target=self._monitor_resources)
         self.monitoring_thread.daemon = True
@@ -36,7 +50,7 @@ class PerformanceMonitor:
 
     def end_generation(self) -> None:
         """End performance monitoring."""
-        self.end_time = time.time()
+        self.end_time = time.perf_counter()
         self.monitoring_active = False
 
         if self.monitoring_thread:
@@ -80,10 +94,11 @@ class PerformanceMonitor:
 
     def get_stats(self) -> Dict[str, Any]:
         """Get performance statistics."""
-        if not self.start_time:
+        if self.start_time is None:
             return {"error": "Monitoring not started"}
 
-        duration = (self.end_time or time.time()) - self.start_time
+        end = self.end_time if self.end_time is not None else time.perf_counter()
+        duration = end - self.start_time
 
         stats = {
             "duration_seconds": duration,
@@ -123,10 +138,10 @@ class PerformanceMonitor:
 
     def get_real_time_stats(self) -> Dict[str, Any]:
         """Get real-time statistics."""
-        if not self.start_time:
+        if self.start_time is None:
             return {"error": "Monitoring not started"}
 
-        current_time = time.time()
+        current_time = time.perf_counter()
         duration = current_time - self.start_time
 
         try:
@@ -173,13 +188,13 @@ class ProgressReporter:
     def __init__(self, total_logs: int, report_interval: int = 1000):
         self.total_logs = total_logs
         self.report_interval = report_interval
-        self.start_time = time.time()
+        self.start_time = time.perf_counter()
         self.last_report_time = self.start_time
         self.last_report_count = 0
 
     def report_progress(self, logs_generated: int) -> None:
         """Report progress."""
-        current_time = time.time()
+        current_time = time.perf_counter()
 
         # Report every N logs or every few seconds
         if (
@@ -216,7 +231,7 @@ class ProgressReporter:
 
     def report_completion(self, final_count: int) -> None:
         """Report completion."""
-        duration = time.time() - self.start_time
+        duration = time.perf_counter() - self.start_time
         rate = final_count / duration if duration > 0 else 0
 
         print(
@@ -253,9 +268,9 @@ class BenchmarkRunner:
 
             generator = LogGenerator(bench_config)
 
-            start_time = time.time()
+            start_time = time.perf_counter()
             generator.generate()
-            end_time = time.time()
+            end_time = time.perf_counter()
 
             # A10: the generator counts its own output, so this is non-zero.
             stats = generator.get_performance_stats()

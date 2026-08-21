@@ -193,6 +193,10 @@ filterwarnings = [
     "error::DeprecationWarning:logforge.*",
     "error::PendingDeprecationWarning:logforge.*",
     "error::ResourceWarning",
+    # An implicit locale encoding is a Windows bug waiting to happen: the CI
+    # runner decodes as cp1252, which mangles UTF-8 log output and raises on
+    # some byte values. test.yml sets PYTHONWARNDEFAULTENCODING=1 so this fires.
+    "error::EncodingWarning",
     # Third-party noise we do not control stays visible but non-fatal.
     "default::DeprecationWarning:faker.*",
     "default::DeprecationWarning:multiprocessing.*",

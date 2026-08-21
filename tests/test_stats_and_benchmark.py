@@ -9,6 +9,7 @@ number is not printed unless the user asked for it".
 import json
 import os
 import time
+from unittest import mock
 
 import pytest
 
@@ -296,6 +297,31 @@ def test_m7_format_stats_renders_the_measured_run():
     assert "Total logs: 1,000" in text
     assert "Logs per second:" in text
     assert "Logs per second: 0\n" not in text + "\n"
+
+
+def test_m7_a_frozen_wall_clock_still_reports_a_real_rate():
+    """Durations come from ``perf_counter``, so the wall clock is irrelevant.
+
+    ``time.time()`` has ~15.6 ms granularity on Windows. A run finishing inside
+    one tick measured ``end - start == 0.0`` exactly, tripped the divide-by-zero
+    guard, and printed **0 logs/second** for 1000 logs -- A10's symptom, back
+    again on a platform with a coarser clock. Freezing ``time.time`` here fails
+    loudly if anything in the timing path ever reaches for it again.
+    """
+    monitor = PerformanceMonitor()
+
+    with mock.patch.object(time, "time", return_value=1_800_000_000.0):
+        monitor.start_generation()
+        monitor.record_logs(1000)
+        live = monitor.get_real_time_stats()
+        monitor.end_generation()
+        stats = monitor.get_stats()
+
+    assert live["duration_seconds"] > 0
+    assert live["current_logs_per_second"] > 0
+    assert stats["duration_seconds"] > 0
+    assert stats["logs_per_second"] > 0
+    assert "Logs per second: 0\n" not in monitor.format_stats() + "\n"
 
 
 def test_m7_progress_reporter_writes_to_stderr_only(capsys):

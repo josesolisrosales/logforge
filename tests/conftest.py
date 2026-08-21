@@ -103,6 +103,9 @@ def run_cli_subprocess():
             [sys.executable, "-m", "logforge.cli", *[str(a) for a in args]],
             capture_output=True,
             text=True,
+            # Explicit, not locale-derived: the runner's cp1252 default mangles
+            # (and for some byte values rejects) UTF-8 log output on Windows.
+            encoding="utf-8",
             env=full_env,
         )
         if check and proc.returncode != 0:

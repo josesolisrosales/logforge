@@ -66,6 +66,7 @@ def test_d1_run_to_run_across_separate_processes(tmp_path):
             [sys.executable, "-m", "logforge.cli", *_cli_args(target)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             env={**os.environ, "PYTHONHASHSEED": str(index)},
         )
         assert proc.returncode == 0, proc.stderr
