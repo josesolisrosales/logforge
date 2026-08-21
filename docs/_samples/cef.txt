@@ -1,0 +1,12 @@
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|6|rt=1772355600000 msg=Slow query: 1809ms
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355600919 msg=User whitetodd logged in
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355601977 msg=User rebecca85 logged in
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355603043 msg=User adamsdylan logged in
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355603919 msg=Processing 255 items
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|8|rt=1772355604952 msg=Failed to process item_4873
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355606038 msg=User ngarcia logged in
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355606906 msg=Processing 377 items
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355607926 msg=Processing 125 items
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|6|rt=1772355608917 msg=Slow query: 1590ms
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|1|rt=1772355610024 msg=Debugging auth
+CEF:0|LogForge|LogGenerator|1.0|0|LogGenerator Event 0|3|rt=1772355610956 msg=Processing 364 items

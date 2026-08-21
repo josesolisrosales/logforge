@@ -11,26 +11,48 @@ license = {file = "LICENSE"}
 authors = [
     {name = "Jose Solis", email = "jose.solisrosales@gmail.com"},
 ]
-keywords = ["logging", "log-generator", "testing", "simulation", "performance"]
+keywords = [
+    "logging",
+    "log-generator",
+    "testing",
+    "simulation",
+    "synthetic-data",
+    "anomaly-detection",
+    "observability",
+]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
     "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
     "Intended Audience :: System Administrators",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Testing",
     "Topic :: System :: Logging",
     "Topic :: System :: Systems Administration",
 ]
+# 3.12 is required, not aspirational: formats.py uses a PEP 701 nested-same-quote
+# f-string (a SyntaxError on 3.11) and config.py annotates Pydantic fields with
+# builtin generics. Do not lower this floor without deleting those first.
 requires-python = ">=3.12"
 dependencies = [
-    "click>=8.0.0",
+    # 8.2 is the real floor: the tests rely on CliRunner keeping stderr separate
+    # from stdout (8.2), which is what makes "statistics on stderr" assertable.
+    "click>=8.2.0",
     "pydantic>=2.0.0",
     "rich>=13.0.0",
     "faker>=18.0.0",
     "orjson>=3.9.0",
     "numpy>=1.24.0",
     "psutil>=5.9.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -41,6 +63,9 @@ dev = [
     "isort>=5.12.0",
     "flake8>=6.0.0",
     "mypy>=1.5.0",
+    "bandit[toml]>=1.7.0",
+    "types-psutil>=5.9.0",
+    "types-PyYAML>=6.0",
     "pre-commit>=3.0.0",
 ]
 docs = [
@@ -57,7 +82,11 @@ performance = [
 Homepage = "https://github.com/josesolisrosales/logforge"
 Repository = "https://github.com/josesolisrosales/logforge"
 Issues = "https://github.com/josesolisrosales/logforge/issues"
-Documentation = "https://github.com/josesolisrosales/logforge#readme"
+# Points at the in-repo docs source, not a published site: .github/workflows/docs.yml
+# builds with --strict and deliberately publishes nothing. Flip this to the
+# GitHub Pages URL in the same change that starts deploying it.
+Documentation = "https://github.com/josesolisrosales/logforge/blob/main/docs/index.md"
+Changelog = "https://github.com/josesolisrosales/logforge/blob/main/CHANGELOG.md"
 
 [project.scripts]
 logforge = "logforge.cli:main"
@@ -66,19 +95,29 @@ logforge = "logforge.cli:main"
 path = "src/logforge/__about__.py"
 
 [tool.hatch.build.targets.sdist]
+# docs/ and tests/ stay in the sdist: a source distribution a downstream packager
+# cannot test or document is not a source distribution. Only generated output and
+# working files are excluded.
 exclude = [
     "/.github",
-    "/docs",
-    "/tests",
     "/.gitignore",
     "/.pre-commit-config.yaml",
+    "/htmlcov",
+    "/site",
+    "/coverage.xml",
+    "/.coverage",
+    "/examples/output",
+    "/REVIEW.md",
+    "/.logforge-work",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/logforge"]
 
 [tool.black]
-target-version = ["py38"]
+# Must match requires-python. It said py38 through 1.0.0, which let black rewrite
+# code into forms the project's actual floor (3.12) does not need.
+target-version = ["py312", "py313", "py314"]
 line-length = 88
 skip-string-normalization = true
 
@@ -88,31 +127,79 @@ known_first_party = ["logforge"]
 
 [tool.mypy]
 python_version = "3.12"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-disallow_untyped_decorators = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_no_return = true
+strict = true
 warn_unreachable = true
-strict_equality = true
+pretty = true
+show_error_codes = true
+files = ["src/logforge", "tests"]
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+# Tests are type-checked for real mistakes (wrong attribute, wrong return type)
+# but are not forced to annotate ~500 `def test_x(self)` bodies -- which also
+# makes every call between two test helpers an "untyped call" by definition.
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_decorators = false
+disallow_untyped_calls = false
+disable_error_code = [
+    # Pydantic coerces nested-model dicts at runtime (`LogConfig(output={...})`)
+    # and exercising that coercion is the point of many of these tests.
+    "arg-type",
+    # `AnomalyType.FAILED_AUTH == "failed_auth"` is the documented str-enum
+    # contract; mypy reads the two sides as non-overlapping.
+    "comparison-overlap",
+]
+
+[[tool.mypy.overrides]]
+module = ["faker.*"]           # faker ships no py.typed on our floor (>=18)
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Stub-only packages. `types-PyYAML` and `types-psutil` are in the [dev] extra,
+# so CI type-checks these for real; this keeps `mypy src` working for someone who
+# installed the package without dev extras. Scoped to the two modules, never global.
+module = ["yaml.*", "psutil.*"]
+ignore_missing_imports = true
+
+[tool.bandit]
+exclude_dirs = ["tests", "examples"]
+skips = ["B311"]  # random/np.random are deliberate: reproducible synthesis, never security
 
 [tool.pytest.ini_options]
+minversion = "7.0"
 testpaths = ["tests"]
-python_files = ["test_*.py", "*_test.py"]
+python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = [
-    "--cov=logforge",
-    "--cov-report=term-missing",
-    "--cov-report=html",
-    "--cov-report=xml",
+    "-ra",
     "--strict-markers",
-    "--disable-warnings",
+    "--strict-config",
+    "--cov=logforge",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-report=xml",
+]
+markers = [
+    "slow: takes more than 5 seconds; still runs in CI, excluded only by the local `pytest -m \"not slow\"` shortcut",
+    "conformance: asserts output matches a canonical format grammar",
+    "smoke: runs a shipped example or the packaged console script end to end",
+    "requires_bash: needs a POSIX shell (skipped on Windows)",
+]
+filterwarnings = [
+    # Pydantic v1-on-v2 shims (@validator, .dict()) — A15 must clear these.
+    "error::pydantic.PydanticDeprecatedSince20",
+    # Anything raised from logforge code is an error.
+    "error::DeprecationWarning:logforge.*",
+    "error::PendingDeprecationWarning:logforge.*",
+    "error::ResourceWarning",
+    # An implicit locale encoding is a Windows bug waiting to happen: the CI
+    # runner decodes as cp1252, which mangles UTF-8 log output and raises on
+    # some byte values. test.yml sets PYTHONWARNDEFAULTENCODING=1 so this fires.
+    "error::EncodingWarning",
+    # Third-party noise we do not control stays visible but non-fatal.
+    "default::DeprecationWarning:faker.*",
+    "default::DeprecationWarning:multiprocessing.*",
 ]
 
 [tool.coverage.run]
@@ -120,13 +207,16 @@ source = ["src/logforge"]
 branch = true
 
 [tool.coverage.report]
+fail_under = 0        # gate lives in the CI step, not here, so single-file local runs work
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "raise NotImplementedError",
+]
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",
-    "if self.debug:",
-    "if settings.DEBUG",
     "raise AssertionError",
-    "raise NotImplementedError",
     "if 0:",
     "if __name__ == .__main__.:",
     "class .*\\bProtocol\\):",

@@ -1,0 +1,113 @@
+site_name: LogForge
+site_description: >-
+  A deterministic, multi-format log generator for testing, simulation, and ML
+  dataset creation.
+site_url: https://josesolisrosales.github.io/logforge/
+repo_url: https://github.com/josesolisrosales/logforge
+repo_name: josesolisrosales/logforge
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2025 Jose Solis
+strict: true
+
+# _includes/ and _samples/ are pulled in with pymdownx.snippets, which reads
+# them straight off disk. Excluding them keeps them out of the built site and
+# out of the "page not in nav" report that `strict` turns into an error.
+exclude_docs: |
+  _includes/
+  _samples/
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - content.tabs.link
+    - toc.follow
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep orange
+      accent: orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep orange
+      accent: orange
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.snippets:
+      base_path: ['.', 'docs']
+      check_paths: true
+  - mkdocs-click
+
+plugins:
+  - search
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Quick start: getting-started/quickstart.md
+      - Core concepts: getting-started/concepts.md
+      - Determinism: getting-started/determinism.md
+  - Formats:
+      - Overview: formats/index.md
+      - standard: formats/standard.md
+      - json: formats/json.md
+      - apache_common: formats/apache-common.md
+      - apache_combined: formats/apache-combined.md
+      - nginx: formats/nginx.md
+      - syslog: formats/syslog.md
+      - csv: formats/csv.md
+      - logfmt: formats/logfmt.md
+      - gelf: formats/gelf.md
+      - cef: formats/cef.md
+      - custom: formats/custom.md
+      - Format options: formats/format-options.md
+  - Configuration:
+      - Config files (JSON & YAML): configuration/files.md
+      - Full field reference: configuration/reference.md
+      - CLI and config precedence: configuration/precedence.md
+      - Time, count and rate: configuration/time.md
+      - Message templates: configuration/message-templates.md
+  - Anomalies:
+      - How injection works: anomalies/index.md
+      - Anomaly type catalog: anomalies/types.md
+      - Temporal patterns: anomalies/patterns.md
+      - Out-of-band labels: anomalies/labels.md
+      - ML dataset cookbook: anomalies/ml-cookbook.md
+  - Guides:
+      - Output, compression and rotation: guides/output.md
+      - Performance and benchmarking: guides/performance.md
+      - Using LogForge in CI: guides/ci.md
+      - Shell completion: guides/completion.md
+      - Troubleshooting: guides/troubleshooting.md
+  - Reference:
+      - CLI: reference/cli.md
+      - Python API: reference/python-api.md
+  - Project:
+      - Changelog: changelog.md
+      - Contributing: contributing.md
+      - License: license.md

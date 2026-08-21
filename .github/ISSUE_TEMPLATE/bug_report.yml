@@ -1,0 +1,72 @@
+name: Bug report
+description: LogForge did something other than what it documents
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing this. The two fields that make a bug report actionable
+        are the **exact command** and the **`--dry-run` output** — the latter
+        shows every resolved value and where it came from, which answers most
+        "why is it using that?" questions before anyone has to guess.
+
+  - type: input
+    id: version
+    attributes:
+      label: LogForge version
+      description: Output of `logforge --version`
+      placeholder: "logforge, version 1.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python and OS
+      description: Output of `python -c "import sys, platform; print(sys.version); print(platform.platform())"`
+      placeholder: "3.12.4 / macOS-15.0-arm64"
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or config file
+      description: The full command line, and the config file if one is involved.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Paste the output, including any error message, rather than describing it.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: dry-run
+    attributes:
+      label: Resolved configuration
+      description: |
+        Output of the same command with `--dry-run` added (it generates nothing).
+        This is the single most useful thing you can include.
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you file
+      options:
+        - label: I can reproduce this with a pinned `--seed` and `--start-time` (if the bug is about output content)
+        - label: I checked the [troubleshooting guide](https://github.com/josesolisrosales/logforge/blob/main/docs/guides/troubleshooting.md)
+        - label: I checked whether this is a documented 1.1.0 breaking change in [CHANGELOG.md](https://github.com/josesolisrosales/logforge/blob/main/CHANGELOG.md)

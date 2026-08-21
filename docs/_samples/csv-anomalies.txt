@@ -1,0 +1,13 @@
+timestamp,level,message
+2026-03-01T09:00:00+00:00,WARNING,Suspicious unusual location from 172.16.0.140 on /admin/users (risk score 0.13)
+2026-03-01T09:00:00.919302+00:00,INFO,User whitetodd logged in
+2026-03-01T09:00:01.977821+00:00,ERROR,Resource exhausted: 858 of 1024 db connections in use (83.79%)
+2026-03-01T09:00:03.043799+00:00,INFO,User adamsdylan logged in
+2026-03-01T09:00:03.919351+00:00,INFO,Processing 255 items
+2026-03-01T09:00:04.952350+00:00,ERROR,Failed to process item_4873
+2026-03-01T09:00:06.038725+00:00,INFO,User ngarcia logged in
+2026-03-01T09:00:06.906373+00:00,INFO,Processing 377 items
+2026-03-01T09:00:07.926130+00:00,INFO,Processing 125 items
+2026-03-01T09:00:08.917002+00:00,WARNING,Slow query: 1590ms
+2026-03-01T09:00:10.024557+00:00,DEBUG,Debugging auth
+2026-03-01T09:00:10.956069+00:00,ERROR,Privilege escalation for user admin: editor -> admin via sudo

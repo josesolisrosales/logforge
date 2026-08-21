@@ -1,0 +1,57 @@
+name: Feature request
+description: Suggest a format, flag, or behaviour LogForge should have
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        LogForge generates synthetic logs for testing, simulation and ML dataset
+        work. Requests that keep it honest — realistic output, reproducible runs,
+        clear errors — land fastest.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that LogForge makes hard or impossible today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: |
+        A flag, a config field, a format? Sketch the command line or config file
+        as you would want to type it.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample output
+      description: |
+        For a new format: two or three real lines from the thing you want
+        LogForge to imitate (redacted as needed), plus a link to its
+        specification if one exists. This is the difference between a format
+        request that can be implemented and one that cannot.
+      render: text
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: Existing flags, post-processing, another tool — and why it did not fit.
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Would this be a breaking change?
+      options:
+        - "No — purely additive"
+        - "Yes — changes existing default output or config"
+        - "I am not sure"
+    validations:
+      required: true

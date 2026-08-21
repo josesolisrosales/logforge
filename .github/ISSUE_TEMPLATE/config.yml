@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+contact_links:
+  # The docs site builds in CI but is not published yet, so link the source.
+  - name: Documentation
+    url: https://github.com/josesolisrosales/logforge/blob/main/docs/index.md
+    about: Format reference, anomaly and label guides, the ML dataset cookbook, and troubleshooting.
+  - name: Changelog
+    url: https://github.com/josesolisrosales/logforge/blob/main/CHANGELOG.md
+    about: Check whether the behaviour you hit is a documented 1.1.0 change before filing.

@@ -1,17 +1,35 @@
-"""Performance monitoring utilities."""
+"""Performance monitoring utilities.
 
+Every elapsed-time measurement here uses :func:`time.perf_counter`, never
+:func:`time.time`. ``time.time()`` is a wall clock: on Windows its granularity
+is ~15.6 ms, so a sub-tick run measured ``end - start == 0.0`` exactly and the
+``duration > 0`` guard below reported **0 logs/second** for a run that had just
+produced a thousand of them - the same symptom A10 was supposed to have killed,
+resurfacing on a platform with a coarser clock. It is also adjustable, so an NTP
+step mid-run could yield a negative duration and the same silent zero.
+``perf_counter`` is monotonic and sub-microsecond everywhere.
+
+Because ``perf_counter``'s origin is undefined (on Windows it can start near
+zero at boot), the "did we start?" checks test ``is None`` rather than
+truthiness.
+"""
+
+import sys
 import threading
 import time
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import psutil
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from logforge.core.config import LogConfig
 
 
 class PerformanceMonitor:
     """Monitor performance metrics during log generation."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.start_time: Optional[float] = None
         self.end_time: Optional[float] = None
         self.total_logs_generated: int = 0
@@ -24,7 +42,7 @@ class PerformanceMonitor:
 
     def start_generation(self) -> None:
         """Start performance monitoring."""
-        self.start_time = time.time()
+        self.start_time = time.perf_counter()
         self.monitoring_active = True
         self.monitoring_thread = threading.Thread(target=self._monitor_resources)
         self.monitoring_thread.daemon = True
@@ -32,7 +50,7 @@ class PerformanceMonitor:
 
     def end_generation(self) -> None:
         """End performance monitoring."""
-        self.end_time = time.time()
+        self.end_time = time.perf_counter()
         self.monitoring_active = False
 
         if self.monitoring_thread:
@@ -76,10 +94,11 @@ class PerformanceMonitor:
 
     def get_stats(self) -> Dict[str, Any]:
         """Get performance statistics."""
-        if not self.start_time:
+        if self.start_time is None:
             return {"error": "Monitoring not started"}
 
-        duration = (self.end_time or time.time()) - self.start_time
+        end = self.end_time if self.end_time is not None else time.perf_counter()
+        duration = end - self.start_time
 
         stats = {
             "duration_seconds": duration,
@@ -100,16 +119,29 @@ class PerformanceMonitor:
 
         return stats
 
+    def record_logs(self, count: int) -> None:
+        """Add ``count`` to the generated-log counter.
+
+        The generator calls this from its write loop (A10), so stats are
+        correct with or without a progress callback.
+        """
+        if count > 0:
+            self.total_logs_generated += count
+
     def log_progress(self, logs_generated: int) -> None:
-        """Log progress update."""
-        self.total_logs_generated = logs_generated
+        """Progress-callback hook: record a cumulative log count.
+
+        Monotonic on purpose - it never walks back a count already recorded by
+        :meth:`record_logs`.
+        """
+        self.total_logs_generated = max(self.total_logs_generated, logs_generated)
 
     def get_real_time_stats(self) -> Dict[str, Any]:
         """Get real-time statistics."""
-        if not self.start_time:
+        if self.start_time is None:
             return {"error": "Monitoring not started"}
 
-        current_time = time.time()
+        current_time = time.perf_counter()
         duration = current_time - self.start_time
 
         try:
@@ -156,13 +188,13 @@ class ProgressReporter:
     def __init__(self, total_logs: int, report_interval: int = 1000):
         self.total_logs = total_logs
         self.report_interval = report_interval
-        self.start_time = time.time()
+        self.start_time = time.perf_counter()
         self.last_report_time = self.start_time
         self.last_report_count = 0
 
     def report_progress(self, logs_generated: int) -> None:
         """Report progress."""
-        current_time = time.time()
+        current_time = time.perf_counter()
 
         # Report every N logs or every few seconds
         if (
@@ -185,10 +217,13 @@ class ProgressReporter:
                 else:
                     eta_str = "ETA: calculating..."
 
+                # B7: progress never goes to stdout - logs may be there.
                 print(
-                    f"Progress: {logs_generated:,}/{self.total_logs:,} ({progress_percent:.1f}%) "
+                    f"Progress: {logs_generated:,}/{self.total_logs:,} "
+                    f"({progress_percent:.1f}%) "
                     f"| Rate: {current_rate:,.0f}/s (recent: {recent_rate:,.0f}/s) "
-                    f"| {eta_str}"
+                    f"| {eta_str}",
+                    file=sys.stderr,
                 )
 
             self.last_report_time = current_time
@@ -196,12 +231,13 @@ class ProgressReporter:
 
     def report_completion(self, final_count: int) -> None:
         """Report completion."""
-        duration = time.time() - self.start_time
+        duration = time.perf_counter() - self.start_time
         rate = final_count / duration if duration > 0 else 0
 
         print(
             f"Generation complete: {final_count:,} logs in {duration:.2f}s "
-            f"({rate:,.0f} logs/second)"
+            f"({rate:,.0f} logs/second)",
+            file=sys.stderr,
         )
 
 
@@ -209,24 +245,35 @@ class BenchmarkRunner:
     """Run performance benchmarks."""
 
     @staticmethod
-    def run_generation_benchmark(config, iterations: int = 3) -> Dict[str, Any]:
-        """Run a generation benchmark."""
+    def run_generation_benchmark(
+        config: "LogConfig", iterations: int = 3
+    ) -> Dict[str, Any]:
+        """Run a generation benchmark.
+
+        Every iteration writes the same output path, so the benchmark config
+        overwrites instead of tripping ``output.if_exists='error'`` on the
+        second pass.
+        """
+        from logforge.core.config import IfExists
         from logforge.core.generator import LogGenerator
+
+        bench_config = config.model_copy(deep=True)
+        if bench_config.output.if_exists is not IfExists.APPEND:
+            bench_config.output.if_exists = IfExists.OVERWRITE
 
         results = []
 
         for i in range(iterations):
-            print(f"Running benchmark iteration {i + 1}/{iterations}")
+            print(f"Running benchmark iteration {i + 1}/{iterations}", file=sys.stderr)
 
-            generator = LogGenerator(config)
-            monitor = PerformanceMonitor()
+            generator = LogGenerator(bench_config)
 
-            start_time = time.time()
-            generator.performance_monitor = monitor
+            start_time = time.perf_counter()
             generator.generate()
-            end_time = time.time()
+            end_time = time.perf_counter()
 
-            stats = monitor.get_stats()
+            # A10: the generator counts its own output, so this is non-zero.
+            stats = generator.get_performance_stats()
             stats["iteration"] = i + 1
             stats["wall_time"] = end_time - start_time
 
@@ -256,7 +303,8 @@ class BenchmarkRunner:
             f"Benchmark Results ({results['iterations']} iterations):",
             f"  Average duration: {results['avg_duration']:.2f} seconds",
             f"  Average logs/second: {results['avg_logs_per_second']:,.0f}",
-            f"  Range: {results['min_logs_per_second']:,.0f} - {results['max_logs_per_second']:,.0f} logs/second",
+            f"  Range: {results['min_logs_per_second']:,.0f} - "
+            f"{results['max_logs_per_second']:,.0f} logs/second",
             f"  Average memory usage: {results['avg_memory_usage']:.1f} MB",
             f"  Average CPU usage: {results['avg_cpu_usage']:.1f}%",
         ]

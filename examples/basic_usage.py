@@ -1,232 +1,259 @@
 #!/usr/bin/env python3
-"""
-Basic usage examples for LogForge.
+"""Basic usage examples for LogForge.
 
-This script demonstrates the basic functionality of LogForge
-for generating logs programmatically.
+Every example here runs against the 1.1 Python API:
+
+* ``time`` uses ``duration``/``rate``/``distribution`` - there is no ``interval``,
+  and ``jitter`` only applies to ``distribution="even"``.
+* per-format formatter options live in ``output.format_options`` (A8), not in a
+  hand-constructed formatter.
+* ``output.if_exists`` defaults to ``"error"``, so a re-runnable example has to
+  say ``"overwrite"`` explicitly.
+* levels come from ``level_distribution.levels``; weights are normalized for you.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from logforge import LogGenerator, LogConfig
+from logforge import LogConfig, LogGenerator
+
+OUTPUT_DIR = Path(__file__).parent / "output"
+
+# Pinned window: the examples are reproducible run to run.
+WINDOW_END = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
 
 
-def basic_example():
-    """Generate basic logs with default configuration."""
-    print("=== Basic Example ===")
-    
-    # Create a simple configuration
+def out(name: str) -> Path:
+    """Path inside the example output directory."""
+    return OUTPUT_DIR / name
+
+
+def stdout_example() -> None:
+    """Generate straight to stdout.
+
+    This is the A1 canary: the generator must never close ``sys.stdout``. If it
+    does, the ``print`` calls after ``generate()`` blow up with
+    ``ValueError: I/O operation on closed file``.
+    """
+    print("=== Stdout Example ===")
+
     config = LogConfig(
-        total_logs=1000,
-        output={"format": "standard"}
+        total_logs=5,
+        seed=20260301,
+        output={"format": "standard"},  # file_path=None -> stdout
+        time={"end_time": WINDOW_END, "duration": timedelta(minutes=5)},
     )
-    
-    # Generate logs
-    generator = LogGenerator(config)
-    generator.generate()
-    
-    # Show performance stats
-    stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']} logs in {stats['duration_seconds']:.2f} seconds")
-    print(f"Rate: {stats['logs_per_second']:,.0f} logs/second")
+
+    LogGenerator(config).generate()
+
+    print("stdout survived generation (A1)")
     print()
 
 
-def json_example():
+def json_example() -> None:
     """Generate JSON logs with custom fields."""
     print("=== JSON Example ===")
-    
+
     config = LogConfig(
-        total_logs=5000,
+        total_logs=5_000,
         output={
             "format": "json",
-            "file_path": Path("examples/output/app.json")
+            "file_path": out("app.json"),
+            "if_exists": "overwrite",
+            "format_options": {"pretty": False},
         },
         custom_fields={
             "app_name": "example-app",
             "version": "1.0.0",
-            "environment": "development"
-        }
+            "environment": "development",
+        },
     )
-    
+
     generator = LogGenerator(config)
     generator.generate()
-    
+
     stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']} JSON logs")
+    print(f"Generated {stats['total_logs_generated']:,} JSON logs")
     print(f"Output file: {config.output.file_path}")
     print()
 
 
-def apache_logs_example():
-    """Generate Apache access logs."""
+def apache_logs_example() -> None:
+    """Generate Apache access logs over a one-hour window."""
     print("=== Apache Logs Example ===")
-    
+
     config = LogConfig(
-        total_logs=10000,
+        total_logs=10_000,
         output={
             "format": "apache_combined",
-            "file_path": Path("examples/output/access.log")
+            "file_path": out("access.log"),
+            "if_exists": "overwrite",
         },
+        # B1: give two of {total_logs, duration, rate} and the third is derived.
         time={
+            "end_time": WINDOW_END,
             "duration": timedelta(hours=1),
-            "interval": 0.1,  # One log every 100ms
-            "jitter": 0.2
-        }
+            "distribution": "even",
+            "jitter": 0.2,
+        },
     )
-    
+
     generator = LogGenerator(config)
     generator.generate()
-    
+
     stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']} Apache logs")
+    print(f"Generated {stats['total_logs_generated']:,} Apache logs")
+    print(f"Derived rate: {config.resolve_time().rate:.2f} logs/s")
     print(f"Output file: {config.output.file_path}")
     print()
 
 
-def custom_distribution_example():
-    """Generate logs with custom level distribution."""
+def custom_distribution_example() -> None:
+    """Generate logs with a custom level distribution."""
     print("=== Custom Distribution Example ===")
-    
+
     config = LogConfig(
-        total_logs=2000,
-        log_levels=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        total_logs=2_000,
+        # Weights, not probabilities: they are normalized (and warned about if
+        # they do not already sum to 1).
         level_distribution={
             "levels": {
-                "DEBUG": 0.1,   # 10% debug
-                "INFO": 0.7,    # 70% info
-                "WARNING": 0.15, # 15% warning
-                "ERROR": 0.04,   # 4% error
-                "CRITICAL": 0.01 # 1% critical
+                "DEBUG": 0.10,
+                "INFO": 0.70,
+                "WARNING": 0.15,
+                "ERROR": 0.04,
+                "CRITICAL": 0.01,
             }
         },
         output={
             "format": "json",
-            "file_path": Path("examples/output/custom_levels.json")
-        }
+            "file_path": out("custom_levels.json"),
+            "if_exists": "overwrite",
+        },
     )
-    
+
+    for warning in config.config_warnings():
+        print(f"  warning: {warning}")
+
     generator = LogGenerator(config)
     generator.generate()
-    
+
     stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']} logs with custom distribution")
+    print(f"Generated {stats['total_logs_generated']:,} logs with custom levels")
     print(f"Output file: {config.output.file_path}")
     print()
 
 
-def high_performance_example():
-    """Generate a large number of logs with performance optimization."""
+def high_performance_example() -> None:
+    """Generate a large number of logs, with an estimate and progress."""
     print("=== High Performance Example ===")
-    
+
     config = LogConfig(
-        total_logs=100000,  # 100K logs
+        total_logs=100_000,
         output={
             "format": "json",
-            "file_path": Path("examples/output/high_performance.json"),
-            "compression": "gzip"
+            "file_path": out("high_performance.json.gz"),
+            "compression": "gzip",
+            "if_exists": "overwrite",
         },
-        performance={
-            "batch_size": 10000,
-            "workers": 4,
-            "use_numpy": True,
-            "precompute_timestamps": True
-        }
+        performance={"batch_size": 10_000, "workers": 4},
     )
-    
+
     generator = LogGenerator(config)
-    
-    # Show estimated time
-    estimated_time = generator.estimate_generation_time()
-    print(f"Estimated generation time: {estimated_time:.2f} seconds")
-    
-    # Generate with progress callback
-    def progress_callback(percentage, logs_generated):
-        if logs_generated % 10000 == 0:
-            print(f"Progress: {logs_generated:,} logs ({percentage:.1%})")
-    
+
+    # A10: measured on this machine with this config, not a hardcoded constant.
+    print(f"Estimated generation time: {generator.estimate_generation_time():.2f}s")
+
+    def progress_callback(fraction: float, logs_generated: int) -> None:
+        if logs_generated % 25_000 == 0:
+            print(f"  progress: {logs_generated:,} logs ({fraction:.0%})")
+
     generator.generate(progress_callback)
-    
+
     stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']:,} logs in {stats['duration_seconds']:.2f} seconds")
+    print(f"Generated {stats['total_logs_generated']:,} logs")
+    print(f"Duration: {stats['duration_seconds']:.2f}s")
     print(f"Rate: {stats['logs_per_second']:,.0f} logs/second")
-    print(f"Peak memory usage: {stats['peak_memory_usage_mb']:.1f} MB")
+    print(f"Peak memory: {stats['peak_memory_usage_mb']:.1f} MB")
     print(f"Output file: {config.output.file_path}")
     print()
 
 
-def csv_example():
-    """Generate CSV logs for data analysis."""
+def csv_example() -> None:
+    """Generate CSV logs, choosing the columns explicitly.
+
+    This is the A8 canary for ``csv``: ``fields`` picks the columns *and* the
+    header row, instead of the old hardcoded three.
+    """
     print("=== CSV Example ===")
-    
+
     config = LogConfig(
-        total_logs=5000,
+        total_logs=5_000,
         output={
             "format": "csv",
-            "file_path": Path("examples/output/logs.csv")
+            "file_path": out("logs.csv"),
+            "if_exists": "overwrite",
+            "format_options": {
+                "fields": ["timestamp", "level", "component", "message"],
+                "delimiter": ",",
+            },
         },
-        custom_fields={
-            "user_id": "12345",
-            "session_id": "abcdef",
-            "request_id": "req-001"
-        }
+        custom_fields={"component": "api-gateway"},
     )
-    
+
     generator = LogGenerator(config)
     generator.generate()
-    
-    stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']} CSV logs")
-    print(f"Output file: {config.output.file_path}")
+
+    header = out("logs.csv").read_text(encoding="utf-8").splitlines()[0]
+    print(
+        f"Generated {generator.get_performance_stats()['total_logs_generated']:,} rows"
+    )
+    print(f"Header: {header}")
     print()
 
 
-def syslog_example():
-    """Generate syslog format logs."""
+def syslog_example() -> None:
+    """Generate syslog lines with pinned facility and hostname (A8)."""
     print("=== Syslog Example ===")
-    
+
     config = LogConfig(
-        total_logs=3000,
+        total_logs=3_000,
         output={
             "format": "syslog",
-            "file_path": Path("examples/output/system.log")
+            "file_path": out("system.log"),
+            "if_exists": "overwrite",
+            "format_options": {"facility": 16, "hostname": "example-host"},
         },
-        time={
-            "interval": 0.5,  # One log every 500ms
-            "jitter": 0.1
-        }
+        time={"end_time": WINDOW_END, "rate": 2.0},
     )
-    
+
     generator = LogGenerator(config)
     generator.generate()
-    
+
     stats = generator.get_performance_stats()
-    print(f"Generated {stats['total_logs_generated']} syslog entries")
+    print(f"Generated {stats['total_logs_generated']:,} syslog entries")
     print(f"Output file: {config.output.file_path}")
     print()
 
 
-def main():
+def main() -> None:
     """Run all examples."""
-    # Create output directory
-    Path("examples/output").mkdir(parents=True, exist_ok=True)
-    
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
     print("LogForge Basic Usage Examples")
     print("=" * 40)
     print()
-    
-    # Run examples
-    basic_example()
+
+    stdout_example()
     json_example()
     apache_logs_example()
     custom_distribution_example()
     high_performance_example()
     csv_example()
     syslog_example()
-    
+
     print("All examples completed!")
-    print("Check the 'examples/output/' directory for generated log files.")
+    print(f"Check '{OUTPUT_DIR}' for generated log files.")
 
 
 if __name__ == "__main__":

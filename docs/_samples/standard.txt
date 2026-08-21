@@ -1,0 +1,12 @@
+2026-03-01 09:00:00 - WARNING - Slow query: 1809ms
+2026-03-01 09:00:00 - INFO - User whitetodd logged in
+2026-03-01 09:00:01 - INFO - User rebecca85 logged in
+2026-03-01 09:00:03 - INFO - User adamsdylan logged in
+2026-03-01 09:00:03 - INFO - Processing 255 items
+2026-03-01 09:00:04 - ERROR - Failed to process item_4873
+2026-03-01 09:00:06 - INFO - User ngarcia logged in
+2026-03-01 09:00:06 - INFO - Processing 377 items
+2026-03-01 09:00:07 - INFO - Processing 125 items
+2026-03-01 09:00:08 - WARNING - Slow query: 1590ms
+2026-03-01 09:00:10 - DEBUG - Debugging auth
+2026-03-01 09:00:10 - INFO - Processing 364 items

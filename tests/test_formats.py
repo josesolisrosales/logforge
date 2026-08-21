@@ -1,7 +1,7 @@
 """Tests for log format module."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -152,7 +152,44 @@ class TestApacheCommonFormatter:
         assert "127.0.0.1" in result  # default host
         assert "GET / HTTP/1.1" in result  # default request
         assert "200" in result  # default status
-        assert "1024" in result  # default size
+        assert result.endswith(" 200 0")  # default size, not an invented 1024
+
+    def test_missing_timestamp_is_an_error(self):
+        """CR-2: a formatter never invents a timestamp."""
+        with pytest.raises(ValueError, match="no 'timestamp' field"):
+            ApacheCommonFormatter().format({"host": "127.0.0.1"})
+
+    def test_request_is_rebuilt_from_canonical_parts(self):
+        """CR-1: ``method``/``path``/``protocol`` compose the request line."""
+        formatter = ApacheCommonFormatter()
+        result = formatter.format(
+            {
+                "timestamp": datetime(2023, 1, 1, 12, 0, 0),
+                "method": "POST",
+                "path": "/submit",
+                "protocol": "HTTP/1.1",
+            }
+        )
+        assert '"POST /submit HTTP/1.1"' in result
+
+    def test_aware_timestamp_renders_a_real_offset(self):
+        """finding #7: ``%z`` on a naive datetime used to render as nothing."""
+        formatter = ApacheCommonFormatter()
+        result = formatter.format(
+            {
+                "timestamp": datetime(
+                    2023,
+                    1,
+                    1,
+                    12,
+                    0,
+                    0,
+                    tzinfo=timezone(timedelta(hours=5, minutes=30)),
+                ),
+            }
+        )
+        assert "[01/Jan/2023:12:00:00 +0530]" in result
+        assert " ]" not in result
 
     def test_string_timestamp(self):
         """Test Apache Common format with string timestamp."""
@@ -196,14 +233,18 @@ class TestNginxFormatter:
     """Test NginxFormatter class."""
 
     def test_basic_format(self):
-        """Test basic Nginx log format."""
+        """CR-1: nginx reads ``host``/``size``, not ``remote_addr``/
+        ``body_bytes_sent``.
+        """
         formatter = NginxFormatter()
         log_entry = {
             "timestamp": datetime(2023, 1, 1, 12, 0, 0),
-            "remote_addr": "192.168.1.1",
+            "host": "192.168.1.1",
             "request": "GET /index.html HTTP/1.1",
             "status": 200,
-            "body_bytes_sent": 1024,
+            "size": 1024,
+            "referer": "-",
+            "user_agent": "curl/8",
         }
 
         result = formatter.format(log_entry)
@@ -211,13 +252,27 @@ class TestNginxFormatter:
         assert "GET /index.html HTTP/1.1" in result
         assert "200" in result
         assert "1024" in result
+        assert result.endswith('"-" "curl/8"')
+
+    def test_pre_canonical_field_names_are_not_read(self):
+        """The old vocabulary must not silently produce a plausible line (#8)."""
+        formatter = NginxFormatter()
+        result = formatter.format(
+            {
+                "timestamp": datetime(2023, 1, 1, 12, 0, 0),
+                "remote_addr": "192.168.1.1",
+                "body_bytes_sent": 1024,
+            }
+        )
+        assert "192.168.1.1" not in result
+        assert result.startswith("127.0.0.1 - - ")
 
     def test_string_timestamp(self):
         """Test Nginx format with string timestamp."""
         formatter = NginxFormatter()
         log_entry = {
             "timestamp": "2023-01-01 12:00:00",  # String instead of datetime
-            "remote_addr": "192.168.1.1",
+            "host": "192.168.1.1",
         }
 
         result = formatter.format(log_entry)
@@ -238,9 +293,71 @@ class TestSyslogFormatter:
         }
 
         result = formatter.format(log_entry)
-        assert "Jan 01 12:00:00" in result
+        # CR-2: RFC3164 uses a space-padded day, never a zero-padded one.
+        assert "Jan  1 12:00:00" in result
         assert "localhost" in result
         assert "Test message" in result
+        assert result.startswith("<134>")
+
+    def test_record_fields_win_when_no_option_was_given(self):
+        """CR-1/finding #15: the default must never override a record value."""
+        formatter = SyslogFormatter()
+        base = {
+            "timestamp": datetime(2023, 1, 1, 12, 0, 0),
+            "level": "INFO",
+            "message": "Test message",
+        }
+        with_record = base | {
+            "hostname": "db-9",
+            "facility": 1,
+            "process": "cron",
+            "pid": 77,
+        }
+        result = formatter.format(with_record)
+        assert result.startswith("<14>")  # facility 1 * 8 + severity 6
+        assert " db-9 cron[77]: Test message" in result
+
+    def test_explicit_options_pin_every_line(self):
+        """An advertised option that a record can override does nothing (#5/#6)."""
+        formatter = SyslogFormatter(facility=4, hostname="web-01")
+        entry = {
+            "timestamp": datetime(2023, 1, 1, 12, 0, 0),
+            "level": "INFO",
+            "message": "Test message",
+            "hostname": "db-9",
+            "facility": 1,
+            "process": "cron",
+            "pid": 77,
+        }
+        result = formatter.format(entry)
+        assert result.startswith("<38>")  # facility 4 * 8 + severity 6
+        # `process`/`pid` have no option, so they still come from the record.
+        assert " web-01 cron[77]: Test message" in result
+
+    def test_out_of_range_record_facility_falls_back(self):
+        formatter = SyslogFormatter()
+        result = formatter.format(
+            {
+                "timestamp": datetime(2023, 1, 1, 12, 0, 0),
+                "level": "INFO",
+                "message": "m",
+                "facility": 99,
+            }
+        )
+        assert result.startswith("<134>")
+
+    def test_hostname_and_tag_stay_single_tokens(self):
+        formatter = SyslogFormatter()
+        result = formatter.format(
+            {
+                "timestamp": datetime(2023, 1, 1, 12, 0, 0),
+                "level": "INFO",
+                "message": "m",
+                "hostname": "two words",
+                "process": "my proc[1]",
+            }
+        )
+        assert " two-words my-proc1[1]: m" in result
 
     def test_custom_facility(self):
         """Test custom facility."""
@@ -387,16 +504,26 @@ class TestGELFFormatter:
 class TestCEFFormatter:
     """Test CEFFormatter class."""
 
+    TIMESTAMP = datetime(2023, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+
     def test_basic_format(self):
         """Test basic CEF format."""
         formatter = CEFFormatter()
-        log_entry = {"level": "INFO", "message": "Test event"}
+        log_entry = {
+            "timestamp": self.TIMESTAMP,
+            "level": "INFO",
+            "message": "Test event",
+        }
 
         result = formatter.format(log_entry)
-        assert result.startswith("CEF:0|")
-        assert "LogForge" in result
-        assert "LogGenerator" in result
-        assert "Test event" in result
+        assert result.startswith("CEF:0|LogForge|LogGenerator|1.0|0|")
+        # finding #16: Name is a short signature label, not the whole message.
+        assert "|LogGenerator Event 0|" in result
+        assert "msg=Test event" in result
+
+    def test_missing_timestamp_is_an_error(self):
+        with pytest.raises(ValueError, match="no 'timestamp' field"):
+            CEFFormatter().format({"level": "INFO", "message": "Test"})
 
     def test_severity_mapping(self):
         """Test severity mapping."""
@@ -410,25 +537,52 @@ class TestCEFFormatter:
             ("ERROR", 8),
             ("CRITICAL", 10),
         ]:
-            log_entry = {"level": level, "message": "Test"}
+            log_entry = {
+                "timestamp": self.TIMESTAMP,
+                "level": level,
+                "message": "Test",
+            }
             result = formatter.format(log_entry)
             assert f"|{expected_severity}|" in result
 
-    def test_extension_fields(self):
-        """Test CEF extension fields."""
+    def test_extension_fields_use_the_cef_dictionary(self):
+        """Canonical record fields map onto dictionary keys; the rest is dropped."""
         formatter = CEFFormatter()
         log_entry = {
+            "timestamp": self.TIMESTAMP,
             "level": "INFO",
             "message": "Test event",
-            "source_ip": "192.168.1.1",
-            "timestamp": datetime(2023, 1, 1, 12, 0, 0),
-            "custom_field": "custom_value",
+            "host": "192.168.1.1",
+            "authuser": "alice",
+            "method": "GET",
+            "path": "/index.html",
+            "status": 404,
+            "response_time": 12.5,
+            "not_in_the_dictionary": "dropped",
         }
 
         result = formatter.format(log_entry)
-        assert "source_ip=192.168.1.1" in result
-        assert "timestamp=2023-01-01T12:00:00" in result
-        assert "custom_field=custom_value" in result
+        assert f"rt={int(self.TIMESTAMP.timestamp() * 1000)}" in result
+        assert "src=192.168.1.1" in result
+        assert "suser=alice" in result
+        assert "requestMethod=GET" in result
+        assert "request=/index.html" in result
+        assert "cn1=404 cn1Label=httpStatus" in result
+        assert "cn2=12.5 cn2Label=responseTimeMs" in result
+        assert "not_in_the_dictionary" not in result
+
+    def test_header_and_extension_escaping(self):
+        formatter = CEFFormatter(device_vendor="A|C\\ME")
+        result = formatter.format(
+            {
+                "timestamp": self.TIMESTAMP,
+                "level": "INFO",
+                "message": "a=b\nsecond line",
+            }
+        )
+        assert "|A\\|C\\\\ME|" in result
+        assert "msg=a\\=b\\nsecond line" in result
+        assert "\n" not in result
 
 
 class TestCustomFormatter:
@@ -495,14 +649,27 @@ class TestFormatterFactory:
         assert isinstance(formatter, CustomFormatter)
 
     def test_create_custom_without_template(self):
-        """Test creating custom formatter without template."""
-        with pytest.raises(ValueError, match="Custom formatter requires a template"):
+        """A8: the error names the exact config key and shows an example."""
+        with pytest.raises(
+            ValueError, match=r"requires output\.format_options\.template"
+        ):
             FormatterFactory.create_formatter(LogFormat.CUSTOM)
+
+    def test_unknown_format_option_is_rejected(self):
+        """A8: format_options reach the formatter, so typos must not be silent."""
+        with pytest.raises(ValueError, match="Unknown output.format_options key"):
+            FormatterFactory.create_formatter(LogFormat.JSON, nonsense=True)
+
+    def test_option_values_are_validated(self):
+        with pytest.raises(ValueError):
+            FormatterFactory.create_formatter(LogFormat.SYSLOG, facility=99)
+        with pytest.raises(ValueError):
+            FormatterFactory.create_formatter(LogFormat.CSV, delimiter="||")
 
     def test_unsupported_format(self):
         """Test unsupported format."""
         with pytest.raises(ValueError, match="not a valid LogFormat"):
-            # This should raise an error if we try to create a formatter for a non-existent format
+            # Creating a formatter for a non-existent format must raise.
             FormatterFactory.create_formatter("non_existent_format")
 
     def test_get_available_formats(self):

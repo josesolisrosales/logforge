@@ -1,105 +1,187 @@
-#!/bin/bash
+#!/usr/bin/env bash
+#
+# LogForge CLI examples.
+#
+# Every command here runs against the 1.1 CLI surface:
+#
+#   * --interval is gone: use --rate (logs per second) or --distribution.
+#   * --jitter only applies to --distribution even.
+#   * an existing output file is an error: pass --force (or --append).
+#   * stats, warnings and progress go to stderr; logs and --print-config go to
+#     stdout, so `logforge generate ... | jq` works.
+#
+# Override the binary to run against a venv:  LOGFORGE=/path/to/bin/logforge ./cli_examples.sh
+set -euo pipefail
 
-# LogForge CLI Examples
-# This script demonstrates various CLI usage patterns
+LOGFORGE="${LOGFORGE:-logforge}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="$HERE/output"
 
 echo "LogForge CLI Examples"
 echo "===================="
 echo ""
 
-# Create output directory
-mkdir -p examples/output
+mkdir -p "$OUT"
 
 echo "1. Basic log generation"
 echo "----------------------"
-logforge generate --count 1000 --format standard --output examples/output/basic.log
+"$LOGFORGE" generate --count 1000 --format standard --output "$OUT/basic.log" --force
 echo ""
 
 echo "2. JSON logs with custom fields"
 echo "------------------------------"
-logforge generate \
+"$LOGFORGE" generate \
   --count 5000 \
   --format json \
-  --output examples/output/json_logs.json \
+  --output "$OUT/json_logs.json" \
+  --force \
   --custom-fields '{"app": "example", "version": "1.0", "env": "dev"}'
 echo ""
 
-echo "3. Apache access logs"
-echo "--------------------"
-logforge generate \
+echo "3. Apache access logs at a fixed rate"
+echo "------------------------------------"
+# Two of {--count, --duration, --rate} pin the window; the third is derived.
+"$LOGFORGE" generate \
   --count 10000 \
   --format apache_combined \
-  --output examples/output/access.log \
-  --duration 1h \
-  --interval 0.1
+  --output "$OUT/access.log" \
+  --force \
+  --duration 1h
 echo ""
 
 echo "4. Compressed syslog"
 echo "-------------------"
-logforge generate \
+# Compression needs a real file: a compressed stream to stdout is refused.
+"$LOGFORGE" generate \
   --count 25000 \
   --format syslog \
-  --output examples/output/system.log \
+  --output "$OUT/system.log.gz" \
+  --force \
   --compression gzip
 echo ""
 
 echo "5. High-performance generation"
 echo "-----------------------------"
-logforge generate \
+"$LOGFORGE" generate \
   --count 100000 \
   --format json \
-  --output examples/output/high_perf.json \
+  --output "$OUT/high_perf.json" \
+  --force \
   --workers 4 \
-  --batch-size 10000 \
-  --benchmark
+  --batch-size 10000
 echo ""
 
 echo "6. Custom log level distribution"
 echo "-------------------------------"
-logforge generate \
+# Weights, not probabilities: they are normalized, and you are told when they
+# did not already sum to 1.
+"$LOGFORGE" generate \
   --count 5000 \
   --format json \
-  --output examples/output/custom_dist.json \
+  --output "$OUT/custom_dist.json" \
+  --force \
   --level-dist '{"INFO": 0.8, "WARNING": 0.15, "ERROR": 0.05}'
 echo ""
 
-echo "7. CSV format for analysis"
+echo "7. CSV with chosen columns"
 echo "-------------------------"
-logforge generate \
+# --format-option picks the columns and the header row.
+"$LOGFORGE" generate \
   --count 10000 \
   --format csv \
-  --output examples/output/analysis.csv
+  --output "$OUT/analysis.csv" \
+  --force \
+  --format-option 'fields=["timestamp", "level", "component", "message"]' \
+  --custom-fields '{"component": "api-gateway"}'
 echo ""
 
-echo "8. Nginx logs with time patterns"
-echo "-------------------------------"
-logforge generate \
+echo "8. Nginx logs, bursty arrival"
+echo "----------------------------"
+"$LOGFORGE" generate \
   --count 20000 \
   --format nginx \
-  --output examples/output/nginx.log \
-  --interval exponential \
+  --output "$OUT/nginx.log" \
+  --force \
+  --duration 6h \
+  --distribution exponential
+echo ""
+
+echo "9. Even distribution with jitter"
+echo "-------------------------------"
+"$LOGFORGE" generate \
+  --count 20000 \
+  --format nginx \
+  --output "$OUT/nginx_jitter.log" \
+  --force \
+  --duration 6h \
+  --distribution even \
   --jitter 0.3
 echo ""
 
-echo "9. Multiple compression formats"
-echo "-----------------------------"
+echo "10. Multiple compression codecs"
+echo "------------------------------"
 for compression in gzip bz2 lzma; do
   echo "  Generating with $compression compression..."
-  logforge generate \
+  "$LOGFORGE" generate \
     --count 5000 \
     --format json \
-    --output examples/output/compressed_${compression}.json \
-    --compression $compression
+    --output "$OUT/compressed_${compression}.json" \
+    --force \
+    --compression "$compression"
 done
 echo ""
 
-echo "10. Configuration file example"
+echo "11. Reproducible output"
+echo "----------------------"
+# --seed alone is not enough: the window has to be pinned too, or 'now' moves.
+"$LOGFORGE" generate \
+  --count 1000 \
+  --format json \
+  --output "$OUT/repro_a.json" \
+  --force \
+  --seed 20260301 \
+  --end-time 2026-03-01T12:00:00+00:00 \
+  --duration 1h
+"$LOGFORGE" generate \
+  --count 1000 \
+  --format json \
+  --output "$OUT/repro_b.json" \
+  --force \
+  --seed 20260301 \
+  --end-time 2026-03-01T12:00:00+00:00 \
+  --duration 1h
+if cmp -s "$OUT/repro_a.json" "$OUT/repro_b.json"; then
+  echo "  identical output for the same seed and window"
+else
+  echo "  MISMATCH: same seed and window produced different bytes" >&2
+  exit 1
+fi
+echo ""
+
+echo "12. Anomalies with an out-of-band label file"
+echo "-------------------------------------------"
+# The log lines stay clean; ground truth goes to a JSONL sidecar keyed by line
+# number. Pass --annotate if you want the anomaly in the line itself.
+"$LOGFORGE" generate \
+  --count 5000 \
+  --format json \
+  --output "$OUT/anomalous.json" \
+  --force \
+  --seed 20260301 \
+  --end-time 2026-03-01T12:00:00+00:00 \
+  --duration 6h \
+  --anomalies \
+  --anomaly-rate 0.05 \
+  --labels-out "$OUT/anomalous.labels.jsonl" \
+  --labels-format jsonl
+echo "  labels: $(wc -l < "$OUT/anomalous.labels.jsonl") lines"
+echo ""
+
+echo "13. Configuration file example"
 echo "-----------------------------"
-# Create a configuration file
-cat > examples/output/example_config.json << EOF
+cat > "$OUT/example_config.json" << EOF
 {
   "total_logs": 15000,
-  "log_levels": ["DEBUG", "INFO", "WARNING", "ERROR"],
   "level_distribution": {
     "levels": {
       "DEBUG": 0.2,
@@ -110,8 +192,9 @@ cat > examples/output/example_config.json << EOF
   },
   "output": {
     "format": "json",
-    "file_path": "examples/output/config_based.json",
-    "compression": "gzip"
+    "file_path": "$OUT/config_based.json.gz",
+    "compression": "gzip",
+    "if_exists": "overwrite"
   },
   "performance": {
     "batch_size": 5000,
@@ -125,58 +208,106 @@ cat > examples/output/example_config.json << EOF
 }
 EOF
 
-logforge generate --config examples/output/example_config.json
+"$LOGFORGE" generate --config "$OUT/example_config.json"
 echo ""
 
-echo "11. Validation and initialization"
-echo "--------------------------------"
-# Initialize a new config
-logforge init-config --output examples/output/new_config.json --format apache_common --count 50000
-
-# Validate the config
-logforge validate-config examples/output/new_config.json
-echo ""
-
-echo "12. List available formats"
-echo "-------------------------"
-logforge list-formats
-echo ""
-
-echo "13. Performance benchmark"
-echo "-----------------------"
-logforge benchmark --count 50000 --format json --iterations 3
-echo ""
-
-echo "14. Large dataset with progress"
+echo "14. Flags beat the config file"
 echo "-----------------------------"
-logforge generate \
-  --count 200000 \
-  --format json \
-  --output examples/output/large_dataset.json \
-  --workers 4 \
-  --batch-size 20000
+# Only flags you actually typed override the file, so this generates 250.
+"$LOGFORGE" generate --config "$OUT/example_config.json" --count 250
 echo ""
 
-echo "15. GELF format for Graylog"
+echo "15. Show the resolved configuration"
+echo "----------------------------------"
+# --print-config writes JSON to stdout and feeds straight back into --config.
+"$LOGFORGE" generate --count 1000 --format json --print-config \
+  > "$OUT/resolved_config.json"
+"$LOGFORGE" validate-config "$OUT/resolved_config.json"
+echo ""
+
+echo "16. Validation and initialization"
+echo "--------------------------------"
+"$LOGFORGE" init-config \
+  --output "$OUT/new_config.json" \
+  --format apache_common \
+  --count 50000 \
+  --force
+"$LOGFORGE" validate-config "$OUT/new_config.json"
+echo ""
+
+echo "17. Dry run"
+echo "----------"
+"$LOGFORGE" generate --count 1000000 --format gelf --duration 7d --dry-run
+echo ""
+
+echo "18. List available formats"
+echo "-------------------------"
+"$LOGFORGE" list-formats
+echo ""
+
+echo "19. Preview a format before committing to it"
+echo "-------------------------------------------"
+"$LOGFORGE" preview --format logfmt --count 3
+echo ""
+
+echo "20. Custom template"
+echo "------------------"
+"$LOGFORGE" generate \
+  --count 1000 \
+  --format custom \
+  --template '[{timestamp}] {level:8} | {component} | {message}' \
+  --custom-fields '{"component": "api-gateway"}' \
+  --output "$OUT/custom_template.log" \
+  --force
+head -1 "$OUT/custom_template.log"
+echo ""
+
+echo "21. Performance benchmark"
+echo "-----------------------"
+# Writes to os.devnull unless you say otherwise.
+"$LOGFORGE" benchmark --count 50000 --format json --iterations 3 \
+  --output "$OUT/benchmark.json"
+echo ""
+
+echo "22. GELF format for Graylog"
 echo "--------------------------"
-logforge generate \
+"$LOGFORGE" generate \
   --count 5000 \
   --format gelf \
-  --output examples/output/graylog.json \
-  --custom-fields '{"facility": "app", "host": "server01"}'
+  --output "$OUT/graylog.json" \
+  --force \
+  --custom-fields '{"facility": "app", "hostname": "server01"}'
 echo ""
 
-echo "16. CEF format for security"
-echo "--------------------------"
-logforge generate \
+echo "23. CEF format for security tooling"
+echo "----------------------------------"
+"$LOGFORGE" generate \
   --count 3000 \
   --format cef \
-  --output examples/output/security.log \
+  --output "$OUT/security.log" \
+  --force \
   --level-dist '{"WARNING": 0.6, "ERROR": 0.3, "CRITICAL": 0.1}'
 echo ""
 
+echo "24. Rotation"
+echo "-----------"
+rm -f "$OUT/rotated.log" "$OUT"/rotated.log.[0-9]
+"$LOGFORGE" generate \
+  --count 50000 \
+  --format standard \
+  --output "$OUT/rotated.log" \
+  --force \
+  --max-file-size 256KB \
+  --rotation-count 3
+echo ""
+
+echo "25. Summarize what was generated"
+echo "-------------------------------"
+"$LOGFORGE" analyze "$OUT/json_logs.json" --lines 1000
+echo ""
+
 echo "All CLI examples completed!"
-echo "Check the examples/output/ directory for generated files."
+echo "Check $OUT for generated files."
 echo ""
 echo "File sizes:"
-ls -lh examples/output/ | grep -v "^d"
+ls -lh "$OUT" | grep -v "^d"
