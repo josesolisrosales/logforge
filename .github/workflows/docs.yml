@@ -1,0 +1,53 @@
+name: Docs
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Build only. This workflow deliberately publishes nothing: no gh-pages push, no
+# Pages deployment, no artifacts served anywhere. Its whole job is to fail the PR
+# when the site stops building or a generated sample drifts.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: mkdocs build --strict
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[docs]"
+
+      # The samples under docs/_samples/ and the performance block in README.md
+      # are generated from real runs. --check prints a diff and exits non-zero if
+      # either has drifted from what the current code produces.
+      - name: Generated samples are current
+        run: python scripts/gen_docs_samples.py --check
+
+      # strict: true in mkdocs.yml turns warnings into errors, so a broken
+      # internal link, a missing snippet, or a page absent from the nav fails here
+      # rather than shipping.
+      - name: Build
+        run: mkdocs build --strict
+
+      - name: Site contents (for the log)
+        run: |
+          echo "pages built:"
+          find site -name '*.html' | wc -l

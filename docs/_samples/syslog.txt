@@ -1,0 +1,12 @@
+<188>Mar  1 09:00:00 laptop-02.maldonado.net nodejs[4526]: Slow query: 1809ms
+<150>Mar  1 09:00:00 lt-80.coffey.biz logstash[1993]: User whitetodd logged in
+<142>Mar  1 09:00:01 db-96.allen-mckinney.org kibana[5731]: User rebecca85 logged in
+<174>Mar  1 09:00:03 email-77.reynolds.org redis[9068]: User adamsdylan logged in
+<182>Mar  1 09:00:03 db-90.dixon-white.com sshd[7763]: Processing 255 items
+<59>Mar  1 09:00:04 web-82.bell.com apache2[8208]: Failed to process item_4873
+<30>Mar  1 09:00:06 web-14.dudley-montoya.com mongodb[1256]: User ngarcia logged in
+<6>Mar  1 09:00:06 email-28.skinner.net nodejs[2723]: Processing 377 items
+<62>Mar  1 09:00:07 web-79.campbell.com mysql[2937]: Processing 125 items
+<188>Mar  1 09:00:08 desktop-18.gregory.net redis[7841]: Slow query: 1590ms
+<7>Mar  1 09:00:10 desktop-23.fitzpatrick-peterson.com mysql[7483]: Debugging auth
+<174>Mar  1 09:00:10 desktop-00.davis.info httpd[8597]: Processing 364 items

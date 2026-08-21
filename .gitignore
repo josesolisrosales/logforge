@@ -138,6 +138,10 @@ dmypy.json
 
 # Project specific
 examples/output/
+
+# Local working docs / scratch (not for commit)
+REVIEW.md
+.logforge-work/
 *.log
 *.json
 *.csv

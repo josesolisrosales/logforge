@@ -1,17 +1,21 @@
 """Performance monitoring utilities."""
 
+import sys
 import threading
 import time
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import psutil
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from logforge.core.config import LogConfig
 
 
 class PerformanceMonitor:
     """Monitor performance metrics during log generation."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.start_time: Optional[float] = None
         self.end_time: Optional[float] = None
         self.total_logs_generated: int = 0
@@ -100,9 +104,22 @@ class PerformanceMonitor:
 
         return stats
 
+    def record_logs(self, count: int) -> None:
+        """Add ``count`` to the generated-log counter.
+
+        The generator calls this from its write loop (A10), so stats are
+        correct with or without a progress callback.
+        """
+        if count > 0:
+            self.total_logs_generated += count
+
     def log_progress(self, logs_generated: int) -> None:
-        """Log progress update."""
-        self.total_logs_generated = logs_generated
+        """Progress-callback hook: record a cumulative log count.
+
+        Monotonic on purpose - it never walks back a count already recorded by
+        :meth:`record_logs`.
+        """
+        self.total_logs_generated = max(self.total_logs_generated, logs_generated)
 
     def get_real_time_stats(self) -> Dict[str, Any]:
         """Get real-time statistics."""
@@ -185,10 +202,13 @@ class ProgressReporter:
                 else:
                     eta_str = "ETA: calculating..."
 
+                # B7: progress never goes to stdout - logs may be there.
                 print(
-                    f"Progress: {logs_generated:,}/{self.total_logs:,} ({progress_percent:.1f}%) "
+                    f"Progress: {logs_generated:,}/{self.total_logs:,} "
+                    f"({progress_percent:.1f}%) "
                     f"| Rate: {current_rate:,.0f}/s (recent: {recent_rate:,.0f}/s) "
-                    f"| {eta_str}"
+                    f"| {eta_str}",
+                    file=sys.stderr,
                 )
 
             self.last_report_time = current_time
@@ -201,7 +221,8 @@ class ProgressReporter:
 
         print(
             f"Generation complete: {final_count:,} logs in {duration:.2f}s "
-            f"({rate:,.0f} logs/second)"
+            f"({rate:,.0f} logs/second)",
+            file=sys.stderr,
         )
 
 
@@ -209,24 +230,35 @@ class BenchmarkRunner:
     """Run performance benchmarks."""
 
     @staticmethod
-    def run_generation_benchmark(config, iterations: int = 3) -> Dict[str, Any]:
-        """Run a generation benchmark."""
+    def run_generation_benchmark(
+        config: "LogConfig", iterations: int = 3
+    ) -> Dict[str, Any]:
+        """Run a generation benchmark.
+
+        Every iteration writes the same output path, so the benchmark config
+        overwrites instead of tripping ``output.if_exists='error'`` on the
+        second pass.
+        """
+        from logforge.core.config import IfExists
         from logforge.core.generator import LogGenerator
+
+        bench_config = config.model_copy(deep=True)
+        if bench_config.output.if_exists is not IfExists.APPEND:
+            bench_config.output.if_exists = IfExists.OVERWRITE
 
         results = []
 
         for i in range(iterations):
-            print(f"Running benchmark iteration {i + 1}/{iterations}")
+            print(f"Running benchmark iteration {i + 1}/{iterations}", file=sys.stderr)
 
-            generator = LogGenerator(config)
-            monitor = PerformanceMonitor()
+            generator = LogGenerator(bench_config)
 
             start_time = time.time()
-            generator.performance_monitor = monitor
             generator.generate()
             end_time = time.time()
 
-            stats = monitor.get_stats()
+            # A10: the generator counts its own output, so this is non-zero.
+            stats = generator.get_performance_stats()
             stats["iteration"] = i + 1
             stats["wall_time"] = end_time - start_time
 
@@ -256,7 +288,8 @@ class BenchmarkRunner:
             f"Benchmark Results ({results['iterations']} iterations):",
             f"  Average duration: {results['avg_duration']:.2f} seconds",
             f"  Average logs/second: {results['avg_logs_per_second']:,.0f}",
-            f"  Range: {results['min_logs_per_second']:,.0f} - {results['max_logs_per_second']:,.0f} logs/second",
+            f"  Range: {results['min_logs_per_second']:,.0f} - "
+            f"{results['max_logs_per_second']:,.0f} logs/second",
             f"  Average memory usage: {results['avg_memory_usage']:.1f} MB",
             f"  Average CPU usage: {results['avg_cpu_usage']:.1f}%",
         ]

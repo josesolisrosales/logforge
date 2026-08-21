@@ -2,7 +2,7 @@
 
 import json
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -19,6 +19,11 @@ from logforge.core.config import (
     PerformanceConfig,
     TemporalPattern,
     TimeConfig,
+)
+from logforge.core.timeutil import (
+    format_duration,
+    parse_duration,
+    resolve_timezone,
 )
 
 
@@ -37,41 +42,67 @@ class TestLogLevelDistribution:
         dist = LogLevelDistribution(levels=custom_levels)
         assert dist.levels == custom_levels
 
+    def test_weights_are_normalized_not_rejected(self):
+        """Values are relative weights: ``{"INFO": 9, "ERROR": 1}`` is 90/10."""
+        dist = LogLevelDistribution(levels={"INFO": 9, "ERROR": 1})
+        assert dist.levels == pytest.approx({"INFO": 0.9, "ERROR": 0.1})
+
+    def test_probabilities_that_do_not_sum_to_one_get_an_advisory(self):
+        dist = LogLevelDistribution(levels={"INFO": 0.5, "ERROR": 0.3})
+        assert dist.levels == pytest.approx({"INFO": 0.625, "ERROR": 0.375})
+        warning = dist.normalization_warning()
+        assert warning is not None
+        assert "normalized" in warning
+
     def test_invalid_distribution(self):
-        """Test invalid distribution validation."""
+        """Empty, negative and all-zero weight sets are rejected."""
         with pytest.raises(ValidationError):
-            LogLevelDistribution(levels={"INFO": 0.5, "ERROR": 0.3})  # Sum != 1.0
+            LogLevelDistribution(levels={})
+        with pytest.raises(ValidationError):
+            LogLevelDistribution(levels={"INFO": -1.0})
+        with pytest.raises(ValidationError):
+            LogLevelDistribution(levels={"INFO": 0.0})
 
 
 class TestTimeConfig:
     """Test TimeConfig class."""
 
     def test_default_config(self):
-        """Test default time configuration."""
+        """Nothing is baked in at construction: the window is resolved per run."""
         config = TimeConfig()
-        assert config.duration == timedelta(days=1)
-        assert config.interval == 1.0
+        assert config.duration is None
+        assert config.start_time is None
+        assert config.end_time is None
+        assert config.rate is None
         assert config.jitter == 0.1
+        assert config.distribution == "even"
+        assert config.timezone == "UTC"
 
-    def test_custom_interval(self):
-        """Test custom interval."""
-        config = TimeConfig(interval=5.0)
-        assert config.interval == 5.0
+    def test_duration_accepts_compact_strings(self):
+        assert TimeConfig(duration="2h").duration == timedelta(hours=2)
+        assert TimeConfig(duration="1d12h").duration == timedelta(days=1, hours=12)
+        assert TimeConfig(duration="PT30M").duration == timedelta(minutes=30)
 
-    def test_distribution_interval(self):
-        """Test distribution-based interval."""
-        config = TimeConfig(interval="uniform")
-        assert config.interval == "uniform"
+    def test_rate_replaces_interval(self):
+        """A12/A15: ``interval`` is gone; ``rate`` is logs per second."""
+        config = TimeConfig(rate=0.5)
+        assert config.rate == 0.5
 
-    def test_invalid_interval(self):
-        """Test invalid interval."""
+    def test_removed_interval_key_is_rejected_with_a_migration_hint(self):
+        with pytest.raises(ValidationError, match="time.interval has been removed"):
+            # The removed keyword is the point of the test, so mypy is told to
+            # allow it here rather than anywhere else.
+            TimeConfig(interval=5.0)  # type: ignore[call-arg]
+        with pytest.raises(ValidationError, match="time.distribution"):
+            TimeConfig(interval="uniform")  # type: ignore[call-arg]
+
+    def test_negative_rate(self):
         with pytest.raises(ValidationError):
-            TimeConfig(interval="invalid_distribution")
+            TimeConfig(rate=-1.0)
 
-    def test_negative_interval(self):
-        """Test negative interval."""
+    def test_jitter_is_bounded(self):
         with pytest.raises(ValidationError):
-            TimeConfig(interval=-1.0)
+            TimeConfig(jitter=1.5)
 
 
 class TestOutputConfig:
@@ -102,19 +133,25 @@ class TestPerformanceConfig:
         config = PerformanceConfig()
         assert config.batch_size == 10000
         assert config.workers is None
-        assert config.use_numpy is True
 
     def test_custom_config(self):
         """Test custom performance configuration."""
-        config = PerformanceConfig(batch_size=5000, workers=4, use_numpy=False)
+        config = PerformanceConfig(batch_size=5000, workers=4)
         assert config.batch_size == 5000
         assert config.workers == 4
-        assert config.use_numpy is False
 
     def test_invalid_batch_size(self):
         """Test invalid batch size."""
         with pytest.raises(ValidationError):
             PerformanceConfig(batch_size=0)
+
+    @pytest.mark.parametrize(
+        "key", ["use_numpy", "memory_limit", "precompute_timestamps"]
+    )
+    def test_dead_settings_are_rejected_not_ignored(self, key):
+        """A12: a knob that never had an effect must not be silently accepted."""
+        with pytest.raises(ValidationError, match="has been removed"):
+            PerformanceConfig(**{key: True})
 
 
 class TestLogConfig:
@@ -124,7 +161,7 @@ class TestLogConfig:
         """Test default configuration."""
         config = LogConfig()
         assert config.total_logs == 1000
-        assert len(config.log_levels) == 5
+        assert len(config.level_distribution.levels) == 5
         assert isinstance(config.time, TimeConfig)
         assert isinstance(config.output, OutputConfig)
         assert isinstance(config.performance, PerformanceConfig)
@@ -133,36 +170,56 @@ class TestLogConfig:
         """Test custom configuration."""
         config = LogConfig(
             total_logs=5000,
-            log_levels=["INFO", "ERROR"],
-            time=TimeConfig(interval=2.0),
+            level_distribution={"INFO": 0.9, "ERROR": 0.1},
+            time=TimeConfig(rate=0.5),
             output=OutputConfig(format="json"),
             performance=PerformanceConfig(batch_size=1000),
         )
         assert config.total_logs == 5000
-        assert config.log_levels == ["INFO", "ERROR"]
-        assert config.time.interval == 2.0
+        assert list(config.level_distribution.levels) == ["INFO", "ERROR"]
+        assert config.time.rate == 0.5
         assert config.output.format == "json"
         assert config.performance.batch_size == 1000
 
-    def test_logs_per_second(self):
-        """Test logs per second calculation."""
-        config = LogConfig(time=TimeConfig(interval=2.0))
-        assert config.get_logs_per_second() == 0.5
+    def test_removed_log_levels_key_is_rejected(self):
+        """A15: ``log_levels`` is gone; level_distribution is the vocabulary."""
+        with pytest.raises(ValidationError, match="level_distribution"):
+            # Ditto: the removed keyword is what is being asserted on.
+            LogConfig(log_levels=["INFO", "ERROR"])  # type: ignore[call-arg]
 
-    def test_total_duration(self):
-        """Test total duration calculation."""
-        config = LogConfig(time=TimeConfig(duration=timedelta(hours=2)))
-        assert config.get_total_duration() == timedelta(hours=2)
+    def test_rate_is_derived_from_count_and_duration(self):
+        """The volume triangle: give two legs, the third is derived."""
+        config = LogConfig(total_logs=7200, time=TimeConfig(duration="1h"))
+        assert config.time.rate == pytest.approx(2.0)
+        assert config.resolve_time().rate == pytest.approx(2.0)
 
-    def test_effective_times(self):
-        """Test effective time calculations."""
-        now = datetime.now()
+    def test_duration_is_derived_from_count_and_rate(self):
+        config = LogConfig(total_logs=7200, time=TimeConfig(rate=2.0))
+        assert config.time.duration == timedelta(hours=1)
+
+    def test_over_specified_volume_triangle_is_rejected(self):
+        with pytest.raises(ValidationError, match="Inconsistent volume"):
+            LogConfig(total_logs=100, time=TimeConfig(duration="1h", rate=10.0))
+
+    def test_resolve_time_honors_an_anchored_window(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         config = LogConfig(
-            time=TimeConfig(start_time=now, end_time=now + timedelta(hours=1))
+            time=TimeConfig(start_time=start, end_time=start + timedelta(hours=1))
         )
+        resolved = config.resolve_time()
+        assert resolved.start == start
+        assert resolved.end == start + timedelta(hours=1)
+        assert resolved.duration == timedelta(hours=1)
+        assert resolved.tz is not None
 
-        assert config.get_effective_start_time() == now
-        assert config.get_effective_end_time() == now + timedelta(hours=1)
+    def test_resolve_time_is_the_only_clock_reader(self):
+        """An unanchored window is resolved per call, against ``now``."""
+        config = LogConfig(time=TimeConfig(duration="1h"))
+        assert config.time.start_time is None
+        pinned = datetime(2026, 5, 1, 12, tzinfo=timezone.utc)
+        resolved = config.resolve_time(now=pinned)
+        assert resolved.end == pinned
+        assert resolved.start == pinned - timedelta(hours=1)
 
     def test_from_file(self):
         """Test loading configuration from file."""
@@ -370,7 +427,8 @@ class TestAnomalyConfig:
 
         assert len(config.patterns) == 1
         assert config.patterns[0].pattern_type == TemporalPattern.BURST
-        assert config.patterns[0].duration == "5m"
+        # C5: duration-typed fields arrive parsed as timedelta.
+        assert config.patterns[0].duration == timedelta(minutes=5)
 
     def test_format_mappings(self):
         """Test format-specific anomaly mappings."""
@@ -385,6 +443,23 @@ class TestAnomalyConfig:
         for format_name, anomaly_types in config.format_mappings.items():
             for anomaly_type in anomaly_types:
                 assert isinstance(anomaly_type, AnomalyType)
+
+    def test_every_mapped_type_can_actually_fire(self):
+        """The two default tables intersect, so they have to agree.
+
+        A type present only in ``format_mappings`` is advertised as relevant to a
+        format and then never selected -- `syslog` used to promise five types and
+        emit two. Drift here is silent, so it is asserted.
+        """
+        config = AnomalyConfig()
+        configured = set(config.anomaly_types)
+
+        for log_format, mapped in config.format_mappings.items():
+            unreachable = sorted(set(mapped) - configured)
+            assert not unreachable, (
+                f"{log_format} maps {unreachable}, which the default "
+                f"anomaly_types cannot produce"
+            )
 
     def test_anomaly_types_config(self):
         """Test anomaly types configuration."""
@@ -412,4 +487,45 @@ class TestAnomalyConfig:
         config = AnomalyConfig()
 
         assert config.correlation_probability == 0.3
-        assert config.correlation_window == "5m"
+        assert config.correlation_window == timedelta(minutes=5)
+
+
+class TestTimeUtil:
+    """B5/CR-2 - the duration and timezone layer the config fields are built on."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (timedelta(0), "0s"),
+            (timedelta(seconds=90), "1m30s"),
+            (timedelta(days=1), "1d"),
+            (timedelta(days=8, hours=2), "1w1d2h"),
+            (timedelta(milliseconds=1500), "1.5s"),
+        ],
+    )
+    def test_format_duration_round_trips_through_parse_duration(self, value, expected):
+        assert format_duration(value) == expected
+        assert parse_duration(format_duration(value)) == value
+
+    def test_format_duration_round_trips_negative_deltas(self):
+        assert format_duration(timedelta(seconds=-30)) == "-30s"
+        assert parse_duration("-30s") == timedelta(seconds=-30)
+
+    def test_resolve_timezone_accepts_utc_local_iana_and_offsets(self):
+        assert resolve_timezone("utc") is timezone.utc
+        assert resolve_timezone("local") is not None
+
+        moment = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        assert moment.astimezone(resolve_timezone("+05:30")).hour == 17
+        assert moment.astimezone(resolve_timezone("-0800")).hour == 4
+        assert moment.astimezone(resolve_timezone("America/New_York")).hour == 7
+
+    @pytest.mark.parametrize("name", ["", "   ", "Mars/Olympus_Mons", "+99:00"])
+    def test_resolve_timezone_names_the_alternatives_when_it_fails(self, name):
+        """B12: the error has to tell you what would have worked."""
+        with pytest.raises(ValueError, match="Unknown timezone") as excinfo:
+            resolve_timezone(name)
+        message = str(excinfo.value)
+        assert "UTC" in message
+        assert "IANA" in message
+        assert "+05:30" in message

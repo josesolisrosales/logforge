@@ -1,0 +1,12 @@
+{"version":"1.1","host":"localhost","timestamp":1772355600.0,"level":4,"short_message":"Slow query: 1809ms","_thread_id":20}
+{"version":"1.1","host":"localhost","timestamp":1772355600.919302,"level":6,"short_message":"User whitetodd logged in","_thread_id":31,"_session_id":"2b919d06-fd53-4a12-98bf-5aacb897fcbf","_request_id":"9bbf2270-9894-43b6-8dc3-8c9279c86d31"}
+{"version":"1.1","host":"localhost","timestamp":1772355601.977821,"level":6,"short_message":"User rebecca85 logged in"}
+{"version":"1.1","host":"localhost","timestamp":1772355603.043799,"level":6,"short_message":"User adamsdylan logged in"}
+{"version":"1.1","host":"localhost","timestamp":1772355603.919351,"level":6,"short_message":"Processing 255 items","_session_id":"3fbaccc3-7ce4-4a70-8f3d-f111abae0734"}
+{"version":"1.1","host":"localhost","timestamp":1772355604.95235,"level":3,"short_message":"Failed to process item_4873"}
+{"version":"1.1","host":"localhost","timestamp":1772355606.038725,"level":6,"short_message":"User ngarcia logged in","_component":"db","_trace_id":"e0b604b8-0076-4739-bf1d-57fcb5a68976"}
+{"version":"1.1","host":"localhost","timestamp":1772355606.906373,"level":6,"short_message":"Processing 377 items"}
+{"version":"1.1","host":"localhost","timestamp":1772355607.92613,"level":6,"short_message":"Processing 125 items"}
+{"version":"1.1","host":"localhost","timestamp":1772355608.917002,"level":4,"short_message":"Slow query: 1590ms","_request_id":"42861c37-d973-4022-87c1-0a7fede74da9"}
+{"version":"1.1","host":"localhost","timestamp":1772355610.024557,"level":7,"short_message":"Debugging auth"}
+{"version":"1.1","host":"localhost","timestamp":1772355610.956069,"level":6,"short_message":"Processing 364 items","_session_id":"5afc2a6b-634f-4a76-b234-2988831b44f2","_component":"worker","_request_id":"76b7afba-15b4-4a74-b2aa-d63ec885adac"}

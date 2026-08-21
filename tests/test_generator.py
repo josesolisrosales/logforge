@@ -1,14 +1,30 @@
 """Tests for log generator module."""
 
+import bz2
+import gzip
 import json
+import lzma
+import re
 import sys
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
+
+import pytest
 
 from logforge.core.config import LogConfig
+from logforge.core.formats import LogFormat
 from logforge.core.generator import LogGenerator
+
+
+def _annotated_config(*, base_rate=1.0, output=None, **kwargs):
+    """A5: the in-line ``anomaly`` key only exists when annotation is asked for."""
+    output = {**(output or {}), "annotate_anomalies": True}
+    config = LogConfig(output=output, **kwargs)
+    config.anomaly_config.enabled = True
+    config.anomaly_config.base_rate = base_rate
+    return config
 
 
 class TestLogGenerator:
@@ -74,11 +90,11 @@ class TestLogGenerator:
             assert "level" in log_entry
             assert "message" in log_entry
 
-    def test_generate_batch_with_precomputed_timestamps(self):
-        """Test batch generation with precomputed timestamps."""
+    def test_generate_batch_timestamps_are_always_precomputed(self):
+        """A12: timestamps always come from the resolved window; no opt-out flag."""
         config = LogConfig(total_logs=100)
-        config.performance.precompute_timestamps = True
         generator = LogGenerator(config)
+        assert len(generator.timestamps) == 100
 
         batch_size = 10
         batch = list(generator.generate_batch(batch_size))
@@ -87,6 +103,32 @@ class TestLogGenerator:
         # Check that timestamps are sorted
         timestamps = [entry["timestamp"] for entry in batch]
         assert timestamps == sorted(timestamps)
+
+    def test_batch_boundaries_do_not_change_a_record(self):
+        """A2: record ``n`` depends on ``(seed, n)``, not on how batches are cut."""
+        # The window has to be anchored: an unanchored one is resolved against
+        # ``now`` per generator, so the two runs would sit in different windows.
+        config = LogConfig(
+            total_logs=40,
+            seed=7,
+            time={
+                "start_time": "2026-01-01T00:00:00+00:00",
+                "end_time": "2026-01-01T00:40:00+00:00",
+            },
+        )
+        whole = list(LogGenerator(config).generate_batch(40))
+
+        generator = LogGenerator(config)
+        pieces: list[dict[str, object]] = []
+        for start in range(0, 40, 7):
+            pieces.extend(generator.generate_batch(min(7, 40 - start), start))
+
+        assert [record["message"] for record in pieces] == [
+            record["message"] for record in whole
+        ]
+        assert [record["timestamp"] for record in pieces] == [
+            record["timestamp"] for record in whole
+        ]
 
     def test_format_batch(self):
         """Test batch formatting."""
@@ -127,17 +169,15 @@ class TestLogGenerator:
         finally:
             Path(temp_path).unlink()
 
-    def test_generate_sequential_to_stdout(self):
-        """Test sequential generation to stdout."""
+    def test_generate_sequential_to_stdout(self, capsys):
+        """A1: stdout is written to, flushed, and left open."""
         config = LogConfig(total_logs=10)
         generator = LogGenerator(config)
 
-        # Mock the generator's formatter to avoid actual stdout writing
-        with patch.object(generator, '_get_output_file') as mock_output:
-            mock_file = Mock()
-            mock_output.return_value = mock_file
-            generator.generate_sequential()
-            assert mock_file.write.called
+        generator.generate_sequential()
+
+        assert sys.stdout.closed is False
+        assert len(capsys.readouterr().out.strip().splitlines()) == 10
 
     def test_generate_with_progress_callback(self):
         """Test generation with progress callback."""
@@ -158,12 +198,15 @@ class TestLogGenerator:
 
     def test_generate_with_compression(self):
         """Test generation with compression."""
-        config = LogConfig(total_logs=10)
-        config.output.compression = "gzip"
-
         with tempfile.NamedTemporaryFile(suffix='.log.gz', delete=False) as f:
-            config.output.file_path = Path(f.name)
             temp_path = f.name
+
+        # OQ-4: compression is only legal with a file target, so both keys are
+        # supplied together instead of mutating one at a time.
+        config = LogConfig(
+            total_logs=10,
+            output={"file_path": Path(temp_path), "compression": "gzip"},
+        )
 
         try:
             generator = LogGenerator(config)
@@ -186,7 +229,7 @@ class TestLogGenerator:
     def test_generate_json_format(self):
         """Test generation with JSON format."""
         config = LogConfig(total_logs=5)
-        config.output.format = "json"
+        config.output.format = LogFormat.JSON
 
         with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
             config.output.file_path = Path(f.name)
@@ -213,7 +256,7 @@ class TestLogGenerator:
     def test_generate_apache_format(self):
         """Test generation with Apache format."""
         config = LogConfig(total_logs=5)
-        config.output.format = "apache_common"
+        config.output.format = LogFormat.APACHE_COMMON
 
         with tempfile.NamedTemporaryFile(mode='w', suffix='.log', delete=False) as f:
             config.output.file_path = Path(f.name)
@@ -229,9 +272,13 @@ class TestLogGenerator:
 
             assert len(lines) == 5
             for line in lines:
-                # Apache format should have IP, timestamp, request, status, size
-                assert '"GET ' in line or '"POST ' in line
-                assert ' 200 ' in line or ' 404 ' in line  # Status codes
+                # CLF: host ident authuser [ts] "request" status size
+                match = re.match(
+                    r'^\S+ \S+ \S+ \[[^\]]+\] "[A-Z]+ /\S* HTTP/1\.1" (\d{3}) \d+$',
+                    line.strip(),
+                )
+                assert match, line
+                assert 100 <= int(match.group(1)) <= 599
 
         finally:
             Path(temp_path).unlink()
@@ -298,7 +345,7 @@ class TestLogGenerator:
     def test_web_log_fields(self):
         """Test generation of web log fields."""
         config = LogConfig(total_logs=5)
-        config.output.format = "apache_common"
+        config.output.format = LogFormat.APACHE_COMMON
         generator = LogGenerator(config)
 
         log_entry = generator.generate_single_log()
@@ -312,7 +359,7 @@ class TestLogGenerator:
     def test_syslog_fields(self):
         """Test generation of syslog fields."""
         config = LogConfig(total_logs=5)
-        config.output.format = "syslog"
+        config.output.format = LogFormat.SYSLOG
         generator = LogGenerator(config)
 
         log_entry = generator.generate_single_log()
@@ -347,7 +394,7 @@ class TestLogGenerator:
     def test_generate_with_headers(self):
         """Test generation with headers (CSV format)."""
         config = LogConfig(total_logs=5)
-        config.output.format = "csv"
+        config.output.format = LogFormat.CSV
 
         with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
             config.output.file_path = Path(f.name)
@@ -478,11 +525,10 @@ class TestLogGenerator:
         assert "message" in log_entry
 
     def test_anomaly_injection_enabled(self):
-        """Test log generation with anomaly injection enabled."""
-        config = LogConfig(total_logs=50, seed=42)
-        config.anomaly_config.enabled = True
-        config.anomaly_config.base_rate = 1.0  # Force anomaly generation
-
+        """A5: the in-line label is opt-in via ``output.annotate_anomalies``."""
+        config = _annotated_config(
+            total_logs=50, seed=42, base_rate=1.0, output={"format": "json"}
+        )
         generator = LogGenerator(config)
 
         # Generate multiple logs to ensure at least some have anomalies
@@ -499,21 +545,36 @@ class TestLogGenerator:
 
         # With rate=1.0, most logs should have anomalies (but some randomness)
         assert anomaly_count > 30  # At least 60% should have anomalies
+        assert generator.anomalies_injected == anomaly_count
+
+    def test_anomalies_are_counted_without_annotation(self):
+        """A5/B9: no in-line label by default, but the count is still real."""
+        config = LogConfig(total_logs=50, seed=42)
+        config.anomaly_config.enabled = True
+        config.anomaly_config.base_rate = 1.0
+
+        generator = LogGenerator(config)
+        batch = list(generator.generate_batch(50))
+
+        assert all("anomaly" not in entry for entry in batch)
+        assert all("anomaly_type" not in entry for entry in batch)
+        assert generator.anomalies_injected > 30
 
     def test_format_specific_anomalies(self):
         """Test format-specific anomaly generation."""
         # Test Apache format anomalies
-        config = LogConfig(total_logs=20, seed=42)
-        config.output.format = "apache_common"
-        config.anomaly_config.enabled = True
-        config.anomaly_config.base_rate = 1.0
+        config = _annotated_config(
+            total_logs=20, seed=42, output={"format": "apache_common"}
+        )
 
         generator = LogGenerator(config)
         batch = list(generator.generate_batch(20))
 
         for log_entry in batch:
-            if "anomaly" in log_entry:
-                anomaly_type = log_entry["anomaly"]["type"]
+            # CR-4.2: text formats get flat scalars, not a nested object.
+            assert "anomaly" not in log_entry
+            if "anomaly_type" in log_entry:
+                anomaly_type = log_entry["anomaly_type"]
                 # Should be Apache-relevant anomaly types
                 assert anomaly_type in [
                     "failed_auth",
@@ -523,16 +584,16 @@ class TestLogGenerator:
                     "unusual_volume",
                 ]
 
-                # Apache logs with auth failures should have 401 status
+                # CR-1: the canonical name is ``status``, never ``status_code``.
+                assert "status_code" not in log_entry
                 if anomaly_type == "failed_auth":
-                    assert log_entry.get("status_code") == 401
+                    assert log_entry["status"] == 401
+                    # A6: the derived request line follows the mutated path.
+                    assert log_entry["request"].startswith("POST ")
 
     def test_json_format_anomalies(self):
         """Test JSON format anomaly generation."""
-        config = LogConfig(total_logs=20, seed=42)
-        config.output.format = "json"
-        config.anomaly_config.enabled = True
-        config.anomaly_config.base_rate = 1.0
+        config = _annotated_config(total_logs=20, seed=42, output={"format": "json"})
 
         generator = LogGenerator(config)
         batch = list(generator.generate_batch(20))
@@ -557,9 +618,9 @@ class TestLogGenerator:
 
     def test_anomaly_severity_range(self):
         """Test anomaly severity is within valid range."""
-        config = LogConfig(total_logs=30, seed=42)
-        config.anomaly_config.enabled = True
-        config.anomaly_config.base_rate = 0.8
+        config = _annotated_config(
+            total_logs=30, seed=42, base_rate=0.8, output={"format": "json"}
+        )
 
         generator = LogGenerator(config)
         batch = list(generator.generate_batch(30))
@@ -577,9 +638,7 @@ class TestLogGenerator:
 
     def test_anomaly_metadata_presence(self):
         """Test that anomalies include relevant metadata."""
-        config = LogConfig(total_logs=20, seed=42)
-        config.anomaly_config.enabled = True
-        config.anomaly_config.base_rate = 1.0
+        config = _annotated_config(total_logs=20, seed=42, output={"format": "json"})
 
         generator = LogGenerator(config)
         batch = list(generator.generate_batch(20))
@@ -639,167 +698,128 @@ class TestLogGenerator:
 class TestTimestampGeneration:
     """Test timestamp generation functionality."""
 
-    def test_uniform_timestamp_distribution(self):
-        """Test uniform timestamp distribution."""
-        config = LogConfig(total_logs=100)
-        config.time.interval = "uniform"
-        config.performance.precompute_timestamps = True
+    @pytest.mark.parametrize(
+        "distribution", ["even", "uniform", "exponential", "normal"]
+    )
+    def test_every_distribution_precomputes_sorted_timestamps(self, distribution):
+        """A12: ``time.distribution`` replaced the overloaded ``time.interval``."""
+        config = LogConfig(total_logs=100, time={"distribution": distribution})
 
         generator = LogGenerator(config)
 
-        # Should have generated timestamps
-        assert generator.timestamps is not None
+        # Timestamps are always precomputed; there is no opt-in knob any more.
         assert len(generator.timestamps) == 100
-
-        # Timestamps should be datetime objects
         assert all(isinstance(ts, datetime) for ts in generator.timestamps)
 
-        # Should be sorted
         timestamps_list = list(generator.timestamps)
         assert timestamps_list == sorted(timestamps_list)
 
-    def test_exponential_timestamp_distribution(self):
-        """Test exponential timestamp distribution."""
-        config = LogConfig(total_logs=100)
-        config.time.interval = "exponential"
-        config.performance.precompute_timestamps = True
-
+    def test_timestamps_are_timezone_aware(self):
+        """CR-2/A9: every timestamp carries a real offset."""
+        config = LogConfig(total_logs=10, time={"timezone": "Asia/Kolkata"})
         generator = LogGenerator(config)
 
-        assert generator.timestamps is not None
-        assert len(generator.timestamps) == 100
-        assert all(isinstance(ts, datetime) for ts in generator.timestamps)
+        for ts in generator.timestamps:
+            assert ts.tzinfo is not None
+            assert ts.utcoffset() == timedelta(hours=5, minutes=30)
 
-    def test_normal_timestamp_distribution(self):
-        """Test normal timestamp distribution."""
-        config = LogConfig(total_logs=100)
-        config.time.interval = "normal"
-        config.performance.precompute_timestamps = True
-
+    def test_timestamps_stay_inside_the_resolved_window(self):
+        config = LogConfig(
+            total_logs=200,
+            time={
+                "start_time": "2026-01-01T00:00:00+00:00",
+                "end_time": "2026-01-01T01:00:00+00:00",
+            },
+        )
         generator = LogGenerator(config)
+        resolved = generator.resolved_time
 
-        assert generator.timestamps is not None
-        assert len(generator.timestamps) == 100
-        assert all(isinstance(ts, datetime) for ts in generator.timestamps)
+        assert min(generator.timestamps) >= resolved.start
+        assert max(generator.timestamps) <= resolved.end
 
     def test_jitter_timestamp_generation(self):
         """Test timestamp generation with jitter."""
-        config = LogConfig(total_logs=50)
-        config.time.interval = 1.0  # Regular interval
-        config.time.jitter = 0.2  # 20% jitter
-        config.performance.precompute_timestamps = True
+        config = LogConfig(total_logs=50, time={"rate": 1.0, "jitter": 0.2})
 
         generator = LogGenerator(config)
 
-        assert generator.timestamps is not None
         assert len(generator.timestamps) == 50
 
         # With jitter, timestamps should still be sorted but not perfectly spaced
         timestamps_list = list(generator.timestamps)
         assert timestamps_list == sorted(timestamps_list)
+        spacings = {
+            round((b - a).total_seconds(), 6)
+            for a, b in zip(timestamps_list, timestamps_list[1:])
+        }
+        assert len(spacings) > 1
+
+    def test_zero_jitter_is_perfectly_spaced(self):
+        config = LogConfig(total_logs=50, time={"rate": 1.0, "jitter": 0.0})
+        timestamps = list(LogGenerator(config).timestamps)
+        spacings = {
+            round((b - a).total_seconds(), 6)
+            for a, b in zip(timestamps, timestamps[1:])
+        }
+        assert spacings == {1.0}
 
 
 class TestCompressionSupport:
     """Test compression functionality."""
 
-    def test_gzip_compression(self):
-        """Test gzip compression support."""
-        config = LogConfig(total_logs=5)
-        config.output.compression = "gzip"
-
+    @pytest.mark.parametrize(
+        ("compression", "suffix", "opener"),
+        [
+            ("gzip", ".gz", gzip.open),
+            ("bz2", ".bz2", bz2.open),
+            ("lzma", ".xz", lzma.open),
+        ],
+    )
+    def test_compressed_output_round_trips(self, tmp_path, compression, suffix, opener):
+        """``_get_output_file`` hands back a ManagedOutput over the codec."""
+        temp_path = tmp_path / f"out{suffix}"
+        config = LogConfig(
+            total_logs=5,
+            output={"file_path": temp_path, "compression": compression},
+        )
         generator = LogGenerator(config)
 
-        # Test that gzip file handle is returned
-        with tempfile.NamedTemporaryFile(suffix='.gz', delete=False) as f:
-            temp_path = Path(f.name)
+        with generator._get_output_file(temp_path) as managed:
+            assert managed.owned is True
+            managed.write("test\n")
 
-        try:
-            file_handle = generator._get_output_file(temp_path)
-            assert hasattr(file_handle, 'write')
-            file_handle.write("test")
-            file_handle.close()
-
-            # Verify file was created
-            assert temp_path.exists()
-        finally:
-            if temp_path.exists():
-                temp_path.unlink()
-
-    def test_bz2_compression(self):
-        """Test bz2 compression support."""
-        config = LogConfig(total_logs=5)
-        config.output.compression = "bz2"
-
-        generator = LogGenerator(config)
-
-        with tempfile.NamedTemporaryFile(suffix='.bz2', delete=False) as f:
-            temp_path = Path(f.name)
-
-        try:
-            file_handle = generator._get_output_file(temp_path)
-            assert hasattr(file_handle, 'write')
-            file_handle.write("test")
-            file_handle.close()
-
-            assert temp_path.exists()
-        finally:
-            if temp_path.exists():
-                temp_path.unlink()
-
-    def test_lzma_compression(self):
-        """Test lzma compression support."""
-        config = LogConfig(total_logs=5)
-        config.output.compression = "lzma"
-
-        generator = LogGenerator(config)
-
-        with tempfile.NamedTemporaryFile(suffix='.xz', delete=False) as f:
-            temp_path = Path(f.name)
-
-        try:
-            file_handle = generator._get_output_file(temp_path)
-            assert hasattr(file_handle, 'write')
-            file_handle.write("test")
-            file_handle.close()
-
-            assert temp_path.exists()
-        finally:
-            if temp_path.exists():
-                temp_path.unlink()
+        assert temp_path.exists()
+        with opener(temp_path, "rt", encoding="utf-8") as handle:
+            assert handle.read() == "test\n"
 
 
 class TestGeneratorEdgeCases:
     """Test edge cases and error conditions."""
 
-    def test_no_compression(self):
+    def test_no_compression(self, tmp_path):
         """Test file generation without compression."""
-        config = LogConfig(total_logs=5)
-        config.output.compression = None
+        temp_path = tmp_path / "plain.log"
+        config = LogConfig(total_logs=5, output={"file_path": temp_path})
 
         generator = LogGenerator(config)
 
-        with tempfile.NamedTemporaryFile(suffix='.log', delete=False) as f:
-            temp_path = Path(f.name)
+        with generator._get_output_file(temp_path) as managed:
+            managed.write("test\n")
 
-        try:
-            file_handle = generator._get_output_file(temp_path)
-            assert hasattr(file_handle, 'write')
-            file_handle.write("test")
-            file_handle.close()
-
-            assert temp_path.exists()
-        finally:
-            if temp_path.exists():
-                temp_path.unlink()
+        assert temp_path.read_text(encoding="utf-8") == "test\n"
 
     def test_stdout_output(self):
-        """Test stdout output handling."""
+        """A1: stdout is wrapped but never owned, so it is never closed."""
         config = LogConfig(total_logs=5)
         generator = LogGenerator(config)
 
-        # Should return sys.stdout when no file path
-        file_handle = generator._get_output_file(None)
-        assert file_handle == sys.stdout
+        managed = generator._get_output_file(None)
+        assert managed.stream is sys.stdout
+        assert managed.owned is False
+
+        with managed:
+            managed.write("")
+        assert sys.stdout.closed is False
 
     def test_format_complexity_estimation(self):
         """Test format complexity in time estimation."""
@@ -807,7 +827,7 @@ class TestGeneratorEdgeCases:
 
         for format_name in formats_to_test:
             config = LogConfig(total_logs=1000)
-            config.output.format = format_name
+            config.output.format = LogFormat(format_name)
 
             generator = LogGenerator(config)
             estimated_time = generator.estimate_generation_time()

@@ -1,0 +1,12 @@
+{"timestamp":"2026-03-01T09:00:00+00:00","level":"WARNING","message":"Slow query: 1809ms","thread_id":20}
+{"timestamp":"2026-03-01T09:00:00.919302+00:00","level":"INFO","message":"User whitetodd logged in","thread_id":31,"session_id":"2b919d06-fd53-4a12-98bf-5aacb897fcbf","request_id":"9bbf2270-9894-43b6-8dc3-8c9279c86d31"}
+{"timestamp":"2026-03-01T09:00:01.977821+00:00","level":"INFO","message":"User rebecca85 logged in"}
+{"timestamp":"2026-03-01T09:00:03.043799+00:00","level":"INFO","message":"User adamsdylan logged in"}
+{"timestamp":"2026-03-01T09:00:03.919351+00:00","level":"INFO","message":"Processing 255 items","session_id":"3fbaccc3-7ce4-4a70-8f3d-f111abae0734"}
+{"timestamp":"2026-03-01T09:00:04.952350+00:00","level":"ERROR","message":"Failed to process item_4873"}
+{"timestamp":"2026-03-01T09:00:06.038725+00:00","level":"INFO","message":"User ngarcia logged in","component":"db","trace_id":"e0b604b8-0076-4739-bf1d-57fcb5a68976"}
+{"timestamp":"2026-03-01T09:00:06.906373+00:00","level":"INFO","message":"Processing 377 items"}
+{"timestamp":"2026-03-01T09:00:07.926130+00:00","level":"INFO","message":"Processing 125 items"}
+{"timestamp":"2026-03-01T09:00:08.917002+00:00","level":"WARNING","message":"Slow query: 1590ms","request_id":"42861c37-d973-4022-87c1-0a7fede74da9"}
+{"timestamp":"2026-03-01T09:00:10.024557+00:00","level":"DEBUG","message":"Debugging auth"}
+{"timestamp":"2026-03-01T09:00:10.956069+00:00","level":"INFO","message":"Processing 364 items","session_id":"5afc2a6b-634f-4a76-b234-2988831b44f2","component":"worker","request_id":"76b7afba-15b4-4a74-b2aa-d63ec885adac"}
